@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { addDoc, deleteDoc, updateDoc } from 'firebase/firestore'
 import { Plus, Pencil, Trash2, FileText, HandCoins, PlusCircle, Printer } from 'lucide-react'
-import { useAuth } from '../lib/auth'
+import { authError, useAuth } from '../lib/auth'
 import { audit, scol, sdoc, useCol } from '../lib/db'
 import { recordPayment } from '../lib/ops'
 import { formatDateTime, formatMoney } from '../lib/format'
@@ -54,13 +54,13 @@ export default function Parties({ kind }: { kind: Kind }) {
       else await addDoc(scol(store.id, t.col), { ...f, name: edit.f.name.trim(), debt: 0, createdAt: Date.now() })
       audit(store.id, who, edit.id ? 'تعديل' : 'إضافة', t.one, edit.f.name)
       toast('تم الحفظ'); setEdit(null)
-    } catch (err) { toast((err as Error).message, false) } finally { setBusy(false) }
+    } catch (err) { toast(authError(err), false) } finally { setBusy(false) }
   }
 
   async function remove() {
     if (!del || !store) return
     if (Math.abs(del.debt) > 0.001) { toast('لا يمكن الحذف: يوجد رصيد غير مسدَّد', false); return setDel(null) }
-    try { await deleteDoc(sdoc(store.id, t.col, del.id)); audit(store.id, who, 'حذف', t.one, del.name); toast('تم الحذف') } catch (err) { toast((err as Error).message, false) }
+    try { await deleteDoc(sdoc(store.id, t.col, del.id)); audit(store.id, who, 'حذف', t.one, del.name); toast('تم الحذف') } catch (err) { toast(authError(err), false) }
     setDel(null)
   }
 
@@ -73,7 +73,7 @@ export default function Parties({ kind }: { kind: Kind }) {
       audit(store.id, who, pay.type === 'payment' ? 'تسديد' : 'تسجيل دين', t.one, `${pay.party.name} • ${amount}`)
       toast('تم تسجيل العملية'); setPay(null); setAmount(0); setNote('')
       setInvoice({ type: 'payment', doc: p as WithId<Payment> })
-    } catch (err) { toast((err as Error).message, false) } finally { setBusy(false) }
+    } catch (err) { toast(authError(err), false) } finally { setBusy(false) }
   }
 
   const statement = (id: string): Row[] => {

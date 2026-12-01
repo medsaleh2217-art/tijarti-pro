@@ -41,7 +41,7 @@
       "properties": {
         "paymentMethods": {
           "type": "array",
-          "description": "Admin-managed payment provider accounts (provider, number, optional accountName/note, active)"
+          "description": "Admin-managed payment provider accounts (up to 10 validated entries: provider, number, optional accountName/note, active)"
         },
         "paymentInfo": { "type": "string", "maxLength": 4000 },
         "supportPhone": { "type": "string", "maxLength": 40 },
@@ -57,10 +57,10 @@
         "storeId": { "type": "string", "maxLength": 128 },
         "storeName": { "type": "string", "maxLength": 120 },
         "ownerName": { "type": "string", "maxLength": 120 },
-        "planId": { "type": "string", "maxLength": 64 },
+        "planId": { "type": "string", "enum": ["pro", "business"] },
         "planName": { "type": "string", "maxLength": 80 },
         "months": { "type": "number" },
-        "amount": { "type": "number" },
+        "amount": { "type": "number", "exclusiveMinimum": 0 },
         "reference": { "type": "string", "minLength": 1, "maxLength": 120 },
         "note": { "type": "string", "maxLength": 400 },
         "startsAt": { "type": "number" },
@@ -103,7 +103,7 @@
         "currency": { "type": "string", "minLength": 2, "maxLength": 10 },
         "phone": { "type": "string", "maxLength": 40 },
         "address": { "type": "string", "maxLength": 250 },
-        "logo": { "type": "string", "maxLength": 300000 },
+        "logo": { "type": "string", "maxLength": 300000, "pattern": "^(|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$" },
         "defaultMinStock": { "type": "number" },
         "subAlertDays": { "type": "number" },
         "aiSalesSettings": { "type": "object" },
@@ -140,7 +140,7 @@
         "qty": { "type": "number" },
         "min": { "type": "number" },
         "expiry": { "type": "string", "maxLength": 30 },
-        "image": { "type": "string", "maxLength": 300000 },
+        "image": { "type": "string", "maxLength": 300000, "pattern": "^(|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$" },
         "demo": { "type": "boolean" },
         "createdAt": { "type": "number" }
       },
@@ -254,7 +254,7 @@
         "amount": { "type": "number" },
         "description": { "type": "string", "maxLength": 300 },
         "date": { "type": "string", "minLength": 8, "maxLength": 20 },
-        "receipt": { "type": "string", "maxLength": 300000 },
+        "receipt": { "type": "string", "maxLength": 300000, "pattern": "^(|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$" },
         "demo": { "type": "boolean" },
         "createdAt": { "type": "number" }
       },
@@ -268,7 +268,7 @@
         "type": { "type": "string", "enum": ["in", "out"] },
         "amount": { "type": "number" },
         "reason": { "type": "string", "minLength": 1, "maxLength": 240 },
-        "kind": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "kind": { "type": "string", "enum": ["sale", "purchase", "payment", "expense", "return", "manual", "opening"] },
         "by": { "type": "string", "maxLength": 120 },
         "demo": { "type": "boolean" },
         "createdAt": { "type": "number" }

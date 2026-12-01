@@ -92,15 +92,30 @@ export default function Expenses() {
             <Field label="التاريخ"><input type="date" dir="ltr" className="input text-start" required value={edit.f.date} onChange={(e) => setEdit({ ...edit, f: { ...edit.f, date: e.target.value } })} /></Field>
             <Field label="الوصف"><input className="input" value={edit.f.description} onChange={(e) => setEdit({ ...edit, f: { ...edit.f, description: e.target.value } })} /></Field>
             <Field label="صورة الإيصال (اختياري)">
-              <input type="file" accept="image/*" className="text-sm" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setEdit({ ...edit, f: { ...edit.f, receipt: await imageToDataUrl(f, 900, 0.6) } }) }} />
-              {edit.f.receipt && <img src={edit.f.receipt} alt="" className="mt-2 h-20 rounded-lg" />}
+              <input
+                type="file"
+                accept="image/*"
+                className="text-sm"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0]
+                  e.target.value = ''
+                  if (!f) return
+                  try {
+                    const receipt = await imageToDataUrl(f, 700, 0.6)
+                    setEdit({ ...edit, f: { ...edit.f, receipt } })
+                  } catch (err) {
+                    toast((err as Error).message || 'تعذر قراءة الصورة', false)
+                  }
+                }}
+              />
+              {edit.f.receipt && <img src={edit.f.receipt} alt="" loading="lazy" className="mt-2 h-20 rounded-lg" />}
             </Field>
             <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setEdit(null)}>إلغاء</button><button className="btn-brand" disabled={busy}>حفظ</button></div>
           </form>
         </Modal>
       )}
       {del && <Confirm text="حذف هذا المصروف؟ سيُحذف قيده من الصندوق أيضاً." onYes={remove} onNo={() => setDel(null)} />}
-      {img && <Modal title="صورة الإيصال" onClose={() => setImg(null)}><img src={img} alt="" className="mx-auto max-h-[70vh] rounded-lg" /></Modal>}
+      {img && <Modal title="صورة الإيصال" onClose={() => setImg(null)}><img src={img} alt="" loading="lazy" className="mx-auto max-h-[70vh] rounded-lg" /></Modal>}
     </div>
   )
 }

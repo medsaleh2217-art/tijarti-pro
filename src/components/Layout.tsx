@@ -12,7 +12,8 @@ import { formatDateTime } from '../lib/format'
 import { ROLE_LABELS } from '../lib/perms'
 import type { Product, StoreDoc, StoreNotification, WithId } from '../lib/types'
 import DailySubmitBar from './DailySubmitBar'
-import { Spinner, useToast } from './ui'
+import { PWAInstallButton } from './PWAControls'
+import { BackButton, Spinner, useToast } from './ui'
 
 export function Logo({ light = false }: { light?: boolean }) {
   return (
@@ -184,7 +185,7 @@ function Alerts({
 }
 
 export default function Layout() {
-  const { user, loading, can, logout, store, member, profile, isAdmin, plan, blocked } = useAuth()
+  const { user, loading, can, firstPage, logout, store, member, profile, isAdmin, plan, blocked } = useAuth()
   const toast = useToast()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
@@ -195,7 +196,11 @@ export default function Layout() {
   const isManagerRole = member?.role === 'owner' || member?.role === 'manager'
   const canSeeReports = Boolean(!loading && user && !blocked && store && member && can('reports'))
   const canSeeProducts = Boolean(!loading && user && !blocked && store && member && (can('products') || isManagerRole))
-  const { data: rawNotifications, loading: notifsLoading } = useCol<StoreNotification>('notifications', canSeeReports)
+  const { data: rawNotifications, loading: notifsLoading } = useCol<StoreNotification>('notifications', {
+    enabled: canSeeReports,
+    orderField: 'createdAt',
+    limitCount: 30,
+  })
   const { data: products, loading: productsLoading } = useCol<Product>('products', canSeeProducts)
   const notifications = [...rawNotifications].sort((a, b) => b.createdAt - a.createdAt)
   const unreadNotifications = notifications.filter((n) => !n.read)
@@ -342,6 +347,7 @@ export default function Layout() {
     </nav>
   )
 
+  const homePath = firstPage()
   return (
     <div className="flex min-h-full">
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 overflow-y-auto bg-navy-900 print:hidden lg:block">
@@ -363,21 +369,25 @@ export default function Layout() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur print:hidden lg:px-8">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur print:hidden lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <button aria-label="فتح القائمة" className="lg:hidden" onClick={() => setOpen(true)}><Menu /></button>
             <StoreIcon store={store} />
-            <div>
-              <h1 className="text-lg font-extrabold leading-tight text-navy-900">{current?.title ?? store.name}</h1>
-              <div className="text-xs text-slate-500">{store.name} · {ROLE_LABELS[member.role]} · باقة {plan.name}</div>
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-extrabold leading-tight text-navy-900">{current?.title ?? store.name}</h1>
+              <div className="truncate text-xs text-slate-500">{store.name} · {ROLE_LABELS[member.role]} · باقة {plan.name}</div>
             </div>
           </div>
-          <Alerts
-            notifications={notifications}
-            products={products}
-            onOpenNotification={openNotification}
-            onMarkAllRead={markAllRead}
-          />
+          <div className="flex shrink-0 items-center gap-2">
+            <PWAInstallButton compact />
+            <BackButton fallbackTo={homePath} />
+            <Alerts
+              notifications={notifications}
+              products={products}
+              onOpenNotification={openNotification}
+              onMarkAllRead={markAllRead}
+            />
+          </div>
         </header>
         <main key={pathname} className="page-enter flex-1 p-4 lg:p-8">
           {canSeeReports && latestUnread && (

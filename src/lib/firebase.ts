@@ -3,13 +3,20 @@ import { getAuth, type Auth } from 'firebase/auth'
 import { doc, getDocFromServer, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, type Firestore } from 'firebase/firestore'
 import firebaseConfig from '../../firebase-applet-config.json'
 
+const envApiKey = (import.meta.env.VITE_FIREBASE_API_KEY as string) || ''
+const envProjectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID as string) || ''
+const envDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID as string) || ''
+const useEnvProject = Boolean(envApiKey && envProjectId)
+const projectId = envProjectId || firebaseConfig.projectId
+
 const cfg = {
-  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY as string) || firebaseConfig.apiKey,
+  apiKey: envApiKey || firebaseConfig.apiKey,
   authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string) || firebaseConfig.authDomain,
-  projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID as string) || firebaseConfig.projectId,
+  projectId,
   appId: (import.meta.env.VITE_FIREBASE_APP_ID as string) || firebaseConfig.appId,
   messagingSenderId: (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string) || firebaseConfig.messagingSenderId,
-  firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
+  firestoreDatabaseId:
+    envDatabaseId || (useEnvProject && projectId !== firebaseConfig.projectId ? '' : firebaseConfig.firestoreDatabaseId),
 }
 
 export const configured = Boolean(cfg.apiKey && cfg.projectId && cfg.appId)

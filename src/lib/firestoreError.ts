@@ -1,5 +1,3 @@
-import { auth } from './firebase'
-
 export const OperationType = {
   CREATE: 'create',
   UPDATE: 'update',
@@ -29,24 +27,15 @@ export interface FirestoreErrorInfo {
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
-  const currentUser = auth?.currentUser
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: currentUser?.uid,
-      email: currentUser?.email,
-      emailVerified: currentUser?.emailVerified,
-      isAnonymous: currentUser?.isAnonymous,
-      tenantId: currentUser?.tenantId,
-      providerInfo:
-        currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
+  const code = (error as { code?: string })?.code
+  if (import.meta.env.DEV) {
+    console.error('Firestore Error:', { operationType, path, code: code ?? 'unknown' })
   }
-  console.error('Firestore Error: ', JSON.stringify(errInfo))
-  throw new Error(JSON.stringify(errInfo))
+  const message =
+    code === 'permission-denied'
+      ? 'ليست لديك صلاحية لتنفيذ هذه العملية'
+      : 'تعذر إتمام العملية على قاعدة البيانات، حاول مجدداً'
+  const wrapped = new Error(message) as Error & { code?: string }
+  if (code) wrapped.code = code
+  throw wrapped
 }

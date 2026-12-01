@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { processTranscribeRequest, readJsonBody, sendJson } from '../../server/aiHandlers.ts'
+import { PayloadTooLargeError, processTranscribeRequest, readJsonBody, sendJson } from '../../server/aiHandlers.ts'
 
 export default async function handler(
   req: IncomingMessage & { body?: unknown; method?: string },
@@ -11,9 +11,13 @@ export default async function handler(
   }
   try {
     const body = await readJsonBody(req)
-    const result = await processTranscribeRequest(body)
+    const result = await processTranscribeRequest(body, req.headers)
     sendJson(res, result.status, result.data)
-  } catch {
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      sendJson(res, 413, { error: err.message })
+      return
+    }
     sendJson(res, 400, { error: 'تعذر قراءة بيانات الطلب.' })
   }
 }

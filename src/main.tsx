@@ -4,8 +4,13 @@ import './index.css'
 import App from './App.tsx'
 import { AuthProvider } from './lib/auth'
 import { ToastProvider } from './components/ui'
+import { registerSW } from 'virtual:pwa-register'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { configured } from './lib/firebase'
+import { initPWAInstallListeners } from './lib/pwa'
+
+initPWAInstallListeners()
+registerSW({ immediate: true })
 
 function Setup() {
   return (

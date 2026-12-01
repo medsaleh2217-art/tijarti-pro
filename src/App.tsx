@@ -5,6 +5,7 @@ import { Guard, PlanGate } from './components/Guard'
 import { useAuth } from './lib/auth'
 import Auth from './pages/Auth'
 import { Spinner } from './components/ui'
+import { OfflineIndicator } from './components/PWAControls'
 const Landing = lazy(() => import('./pages/Landing'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Products = lazy(() => import('./pages/Products'))
@@ -83,6 +84,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <SeoMetaSync />
+      <OfflineIndicator />
       <Suspense fallback={<Spinner />}>
       <Routes>
         <Route path="/login" element={<Auth mode="login" />} />

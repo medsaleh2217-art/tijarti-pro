@@ -1,9 +1,511 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai'
 
 export interface AiRouteResult {
   status: number
   data: Record<string, unknown>
+}
+
+export class PayloadTooLargeError extends Error {
+  status = 413
+  constructor(message = 'حجم الطلب أو التسجيل الصوتي كبير جداً (الحد الأقصى 4MB).') {
+    super(message)
+    this.name = 'PayloadTooLargeError'
+  }
+}
+
+export const MAX_AI_REQUEST_BYTES = 4 * 1024 * 1024
+export const MAX_AUDIO_BASE64_CHARS = 4_000_000
+const RATE_LIMIT_WINDOW_MS = 60_000
+const RATE_LIMIT_MAX_REQUESTS = 20
+const GOOGLE_X509_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+
+interface CertCacheEntry {
+  certs: Record<string, string>
+  fetchedAtMs: number
+  expiresAtMs: number
+}
+
+let certCache: CertCacheEntry | null = null
+const userRateBuckets = new Map<string, number[]>()
+
+export interface VerifiedFirebaseUser {
+  uid: string
+  email?: string
+}
+
+export interface AiEntitlementContext {
+  storeId: string
+  planId: string
+  role: string
+}
+
+type TokenVerifierFn = (token: string) => Promise<VerifiedFirebaseUser | null>
+type EntitlementVerifierFn = (
+  user: VerifiedFirebaseUser,
+  token: string,
+  requestedStoreId?: string,
+) => Promise<{ ok: true; context: AiEntitlementContext } | { ok: false; result: AiRouteResult }>
+
+let customTokenVerifierForTests: TokenVerifierFn | null = null
+let customEntitlementVerifierForTests: EntitlementVerifierFn | null = null
+
+export function setFirebaseTokenVerifierForTests(fn: TokenVerifierFn | null): void {
+  customTokenVerifierForTests = fn
+}
+
+export function setAiEntitlementVerifierForTests(fn: EntitlementVerifierFn | null): void {
+  customEntitlementVerifierForTests = fn
+}
+
+export function resetAiRateLimitsForTests(): void {
+  userRateBuckets.clear()
+}
+
+let cachedAppletConfig: { projectId?: string; firestoreDatabaseId?: string } | null | undefined
+
+function readAppletConfig(): { projectId?: string; firestoreDatabaseId?: string } | null {
+  if (cachedAppletConfig !== undefined) return cachedAppletConfig
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json')
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        projectId?: unknown
+        firestoreDatabaseId?: unknown
+      }
+      cachedAppletConfig = {
+        projectId: typeof parsed.projectId === 'string' ? parsed.projectId.trim() : undefined,
+        firestoreDatabaseId:
+          typeof parsed.firestoreDatabaseId === 'string' ? parsed.firestoreDatabaseId.trim() : undefined,
+      }
+      return cachedAppletConfig
+    }
+  } catch {
+    /* ignore config read errors */
+  }
+  cachedAppletConfig = null
+  return null
+}
+
+function resolveFirebaseProjectId(): string {
+  const fromEnv = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    process.env.GCLOUD_PROJECT ||
+    ''
+  ).trim()
+  if (fromEnv) return fromEnv
+  return readAppletConfig()?.projectId || 'enduring-skein-b5xj8'
+}
+
+function resolveFirestoreDatabaseId(): string {
+  const fromEnv = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.VITE_FIREBASE_DATABASE_ID ||
+    ''
+  ).trim()
+  if (fromEnv) return fromEnv
+
+  const envProj = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    process.env.GCLOUD_PROJECT ||
+    ''
+  ).trim()
+  const cfg = readAppletConfig()
+  if ((!envProj || envProj === cfg?.projectId) && cfg?.firestoreDatabaseId) {
+    return cfg.firestoreDatabaseId
+  }
+  return '(default)'
+}
+
+type FirestoreRestValue = {
+  stringValue?: string
+  integerValue?: string
+  doubleValue?: number
+  booleanValue?: boolean
+  nullValue?: null
+}
+
+function decodeFirestoreField(v: FirestoreRestValue | undefined): unknown {
+  if (!v || typeof v !== 'object') return undefined
+  if ('stringValue' in v) return v.stringValue
+  if ('booleanValue' in v) return Boolean(v.booleanValue)
+  if ('integerValue' in v && v.integerValue !== undefined) return Number(v.integerValue)
+  if ('doubleValue' in v && typeof v.doubleValue === 'number') return v.doubleValue
+  if ('nullValue' in v) return null
+  return undefined
+}
+
+function decodeFirestoreDocFields(docJson: { fields?: Record<string, FirestoreRestValue> } | null | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  const fields = docJson?.fields
+  if (!fields || typeof fields !== 'object') return out
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = decodeFirestoreField(v)
+  }
+  return out
+}
+
+export function evaluateAiEntitlementDocs(params: {
+  userDoc: Record<string, unknown> | null
+  storeDoc: Record<string, unknown> | null
+  memberDoc: Record<string, unknown> | null
+  requestedStoreId?: string
+  nowMs?: number
+}): { ok: true; context: AiEntitlementContext } | { ok: false; result: AiRouteResult } {
+  const nowMs = params.nowMs ?? Date.now()
+  if (!params.userDoc) {
+    return {
+      ok: false,
+      result: { status: 403, data: { error: 'لم يتم العثور على ملف المستخدم أو المتجر.' } },
+    }
+  }
+  if (params.userDoc.disabled === true) {
+    return {
+      ok: false,
+      result: { status: 403, data: { error: 'تم تعطيل هذا الحساب. تواصل مع الدعم.' } },
+    }
+  }
+
+  const storeId = typeof params.userDoc.storeId === 'string' ? params.userDoc.storeId.trim() : ''
+  if (!storeId || !/^[a-zA-Z0-9_-]{1,128}$/.test(storeId)) {
+    return {
+      ok: false,
+      result: { status: 403, data: { error: 'لا يرتبط هذا الحساب بمتجر صالح.' } },
+    }
+  }
+  if (params.requestedStoreId && params.requestedStoreId !== storeId) {
+    return {
+      ok: false,
+      result: { status: 403, data: { error: 'غير مصرح بالوصول إلى بيانات هذا المتجر.' } },
+    }
+  }
+
+  if (!params.storeDoc || params.storeDoc.status !== 'active') {
+    return {
+      ok: false,
+      result: { status: 403, data: { error: 'المتجر غير موجود أو معطّل حالياً.' } },
+    }
+  }
+
+  const planId = typeof params.storeDoc.planId === 'string' ? params.storeDoc.planId : 'free'
+  const expiresAt =
+    typeof params.storeDoc.planExpiresAt === 'number' && Number.isFinite(params.storeDoc.planExpiresAt)
+      ? params.storeDoc.planExpiresAt
+      : typeof params.storeDoc.planExpires === 'number' && Number.isFinite(params.storeDoc.planExpires)
+        ? params.storeDoc.planExpires
+        : null
+  const isPaid = (planId === 'pro' || planId === 'business') && (expiresAt === null || expiresAt > nowMs)
+  if (!isPaid) {
+    return {
+      ok: false,
+      result: {
+        status: 403,
+        data: { error: 'المساعد الذكي للمبيعات متاح في الباقة الاحترافية وباقة الأعمال فقط.' },
+      },
+    }
+  }
+
+  if (!params.memberDoc || params.memberDoc.active !== true) {
+    return {
+      ok: false,
+      result: { status: 403, data: { error: 'تم تعطيل عضويتك في هذا المتجر.' } },
+    }
+  }
+
+  const role = typeof params.memberDoc.role === 'string' ? params.memberDoc.role : ''
+  if (role !== 'owner' && role !== 'manager' && role !== 'sales') {
+    return {
+      ok: false,
+      result: { status: 403, data: { error: 'صلاحيتك الحالية لا تسمح باستخدام المساعد الذكي للمبيعات.' } },
+    }
+  }
+
+  return { ok: true, context: { storeId, planId, role } }
+}
+
+async function fetchFirestoreDocWithToken(
+  projectId: string,
+  dbId: string,
+  docPath: string,
+  token: string,
+): Promise<{ status: number; fields: Record<string, unknown> | null }> {
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/${docPath}`
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(5000),
+  })
+  if (res.status === 404 || res.status === 403) {
+    return { status: res.status, fields: null }
+  }
+  if (!res.ok) {
+    throw new Error(`Firestore REST error: HTTP ${res.status}`)
+  }
+  const parsed = (await res.json()) as { fields?: Record<string, FirestoreRestValue> }
+  return { status: res.status, fields: decodeFirestoreDocFields(parsed) }
+}
+
+async function verifyUserAiEntitlement(
+  user: VerifiedFirebaseUser,
+  token: string,
+  requestedStoreId?: string,
+): Promise<{ ok: true; context: AiEntitlementContext } | { ok: false; result: AiRouteResult }> {
+  if (customEntitlementVerifierForTests) {
+    return customEntitlementVerifierForTests(user, token, requestedStoreId)
+  }
+
+  const projectId = resolveFirebaseProjectId()
+  const dbId = resolveFirestoreDatabaseId()
+  try {
+    const userRes = await fetchFirestoreDocWithToken(
+      projectId,
+      dbId,
+      `users/${encodeURIComponent(user.uid)}`,
+      token,
+    )
+    const userDoc = userRes.fields
+    const storeId = typeof userDoc?.storeId === 'string' ? userDoc.storeId.trim() : ''
+    if (!userDoc || !storeId || !/^[a-zA-Z0-9_-]{1,128}$/.test(storeId)) {
+      return evaluateAiEntitlementDocs({ userDoc, storeDoc: null, memberDoc: null, requestedStoreId })
+    }
+
+    const [storeRes, memberRes] = await Promise.all([
+      fetchFirestoreDocWithToken(projectId, dbId, `stores/${encodeURIComponent(storeId)}`, token),
+      fetchFirestoreDocWithToken(
+        projectId,
+        dbId,
+        `stores/${encodeURIComponent(storeId)}/members/${encodeURIComponent(user.uid)}`,
+        token,
+      ),
+    ])
+
+    return evaluateAiEntitlementDocs({
+      userDoc,
+      storeDoc: storeRes.fields,
+      memberDoc: memberRes.fields,
+      requestedStoreId,
+    })
+  } catch (err) {
+    console.error('[AI Entitlement Verification Error]', err)
+    return {
+      ok: false,
+      result: {
+        status: 503,
+        data: { error: 'تعذر التحقق من صلاحية المتجر والاشتراك حالياً. يرجى المحاولة بعد لحظات.' },
+      },
+    }
+  }
+}
+
+function decodeBase64Url(segment: string): Buffer | null {
+  if (!segment || !/^[A-Za-z0-9_-]+$/.test(segment)) return null
+  const padLen = (4 - (segment.length % 4)) % 4
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen)
+  return Buffer.from(normalized, 'base64')
+}
+
+export function verifyFirebaseJwtWithCerts(
+  token: string,
+  projectId: string,
+  certs: Record<string, string>,
+  nowSec = Math.floor(Date.now() / 1000),
+): VerifiedFirebaseUser | null {
+  const parts = token.split('.')
+  if (parts.length !== 3) return null
+  const [headerB64, payloadB64, sigB64] = parts
+
+  const headerBuf = decodeBase64Url(headerB64)
+  const payloadBuf = decodeBase64Url(payloadB64)
+  const sigBuf = decodeBase64Url(sigB64)
+  if (!headerBuf || !payloadBuf || !sigBuf) return null
+
+  let header: { alg?: unknown; kid?: unknown }
+  let payload: {
+    aud?: unknown
+    iss?: unknown
+    sub?: unknown
+    exp?: unknown
+    iat?: unknown
+    auth_time?: unknown
+    email?: unknown
+  }
+  try {
+    header = JSON.parse(headerBuf.toString('utf8'))
+    payload = JSON.parse(payloadBuf.toString('utf8'))
+  } catch {
+    return null
+  }
+
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) return null
+  const certPem = certs[header.kid]
+  if (!certPem) return null
+
+  try {
+    const verifier = crypto.createVerify('RSA-SHA256')
+    verifier.update(`${headerB64}.${payloadB64}`)
+    verifier.end()
+    if (!verifier.verify(certPem, sigBuf)) return null
+  } catch {
+    return null
+  }
+
+  const expectedIssuer = `https://securetoken.google.com/${projectId}`
+  if (payload.aud !== projectId || payload.iss !== expectedIssuer) return null
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) return null
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSec) return null
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSec + 300) return null
+  if (
+    payload.auth_time !== undefined &&
+    (typeof payload.auth_time !== 'number' || !Number.isFinite(payload.auth_time) || payload.auth_time > nowSec + 300)
+  ) {
+    return null
+  }
+
+  return {
+    uid: payload.sub,
+    ...(typeof payload.email === 'string' ? { email: payload.email } : {}),
+  }
+}
+
+async function fetchGooglePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now()
+  if (!forceRefresh && certCache && now < certCache.expiresAtMs) {
+    return certCache.certs
+  }
+  const res = await fetch(GOOGLE_X509_CERTS_URL, { signal: AbortSignal.timeout(5000) })
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Firebase public keys: HTTP ${res.status}`)
+  }
+  const certs = (await res.json()) as Record<string, string>
+  const cc = res.headers.get('cache-control') || ''
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i)
+  const maxAgeMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3_600_000
+  certCache = {
+    certs,
+    fetchedAtMs: now,
+    expiresAtMs: now + maxAgeMs,
+  }
+  return certs
+}
+
+export function extractBearerToken(headers?: IncomingHttpHeaders): string | null {
+  if (!headers) return null
+  const raw = headers.authorization ?? (headers as Record<string, unknown>).Authorization
+  const val = Array.isArray(raw) ? raw[0] : typeof raw === 'string' ? raw : ''
+  const match = val.match(/^Bearer\s+(\S+)$/i)
+  return match?.[1]?.trim() || null
+}
+
+export async function verifyFirebaseAuthHeader(headers?: IncomingHttpHeaders): Promise<VerifiedFirebaseUser | null> {
+  const token = extractBearerToken(headers)
+  if (!token) return null
+
+  if (customTokenVerifierForTests) {
+    return customTokenVerifierForTests(token)
+  }
+
+  const parts = token.split('.')
+  if (parts.length !== 3) return null
+  const headerBuf = decodeBase64Url(parts[0])
+  if (!headerBuf) return null
+  let kid = ''
+  try {
+    const parsedHeader = JSON.parse(headerBuf.toString('utf8')) as { kid?: unknown }
+    if (typeof parsedHeader.kid === 'string') kid = parsedHeader.kid
+  } catch {
+    return null
+  }
+  if (!kid) return null
+
+  const projectId = resolveFirebaseProjectId()
+  let certs = await fetchGooglePublicCerts(false)
+  if (!certs[kid] && (!certCache || Date.now() - certCache.fetchedAtMs > 60_000)) {
+    certs = await fetchGooglePublicCerts(true)
+  }
+  return verifyFirebaseJwtWithCerts(token, projectId, certs)
+}
+
+export function checkUserRateLimit(
+  uid: string,
+  nowMs = Date.now(),
+): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+  const cutoff = nowMs - RATE_LIMIT_WINDOW_MS
+  const existing = userRateBuckets.get(uid) ?? []
+  const recent = existing.filter((ts) => ts > cutoff)
+
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const oldest = recent[0] ?? nowMs
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - nowMs) / 1000))
+    userRateBuckets.set(uid, recent)
+    return { allowed: false, retryAfterSeconds }
+  }
+
+  recent.push(nowMs)
+  userRateBuckets.set(uid, recent)
+  // تنظيف دوري لمنع تضخم الخريطة في الذاكرة
+  if (userRateBuckets.size > 1000) {
+    for (const [k, list] of userRateBuckets.entries()) {
+      if (!list.some((ts) => ts > cutoff)) userRateBuckets.delete(k)
+    }
+  }
+  return { allowed: true }
+}
+
+async function authorizeAndThrottleAiRequest(
+  headers?: IncomingHttpHeaders,
+  requestedStoreId?: string,
+): Promise<{ ok: true; user: VerifiedFirebaseUser } | { ok: false; result: AiRouteResult }> {
+  const token = extractBearerToken(headers)
+  let user: VerifiedFirebaseUser | null = null
+  try {
+    user = await verifyFirebaseAuthHeader(headers)
+  } catch (err) {
+    console.error('[AI Auth Verification Error]', err)
+    return {
+      ok: false,
+      result: {
+        status: 401,
+        data: { error: 'تعذر التحقق من جلسة المستخدم. يرجى إعادة تسجيل الدخول.' },
+      },
+    }
+  }
+
+  if (!user || !token) {
+    return {
+      ok: false,
+      result: {
+        status: 401,
+        data: { error: 'غير مصرح: يجب تسجيل الدخول أولاً لاستخدام المساعد الذكي.' },
+      },
+    }
+  }
+
+  const entitlement = await verifyUserAiEntitlement(user, token, requestedStoreId)
+  if (!entitlement.ok) {
+    return entitlement
+  }
+
+  const rate = checkUserRateLimit(user.uid)
+  if (!rate.allowed) {
+    return {
+      ok: false,
+      result: {
+        status: 429,
+        data: {
+          error: `تجاوزت الحد المسموح للطلبات (${RATE_LIMIT_MAX_REQUESTS} طلباً في الدقيقة). انتظر ${rate.retryAfterSeconds} ثانية ثم أعد المحاولة.`,
+          retryAfterSeconds: rate.retryAfterSeconds,
+        },
+      },
+    }
+  }
+
+  return { ok: true, user }
 }
 
 export function getGeminiClient(): GoogleGenAI | null {
@@ -93,8 +595,8 @@ async function callWithModelFallback<T>(
   throw lastErr
 }
 
-function mapGeminiError(err: unknown): { status: number; message: string; retryAfterSeconds?: number } {
-  const raw = err instanceof Error ? err.message : String(err || 'خطأ غير متوقع')
+export function mapGeminiError(err: unknown): { status: number; message: string; retryAfterSeconds?: number } {
+  const raw = err instanceof Error ? err.message : String(err || '')
   const lower = raw.toLowerCase()
   if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403') || lower.includes('401')) {
     return {
@@ -126,7 +628,7 @@ function mapGeminiError(err: unknown): { status: number; message: string; retryA
   }
   return {
     status: 500,
-    message: raw || 'تعذر معالجة الطلب بواسطة الذكاء الاصطناعي.',
+    message: 'تعذر معالجة الطلب بواسطة الذكاء الاصطناعي حالياً. يرجى المحاولة لاحقاً.',
   }
 }
 
@@ -154,7 +656,6 @@ interface CatalogProductPayload {
 interface CatalogCustomerPayload {
   id: string
   name: string
-  phone?: string
 }
 
 interface SavedRulePayload {
@@ -274,7 +775,21 @@ function selectRelevantCustomers(
   return scored.slice(0, limit).map((s) => s.c)
 }
 
-export async function processTranscribeRequest(rawBody: unknown): Promise<AiRouteResult> {
+export async function processTranscribeRequest(
+  rawBody: unknown,
+  headers?: IncomingHttpHeaders,
+): Promise<AiRouteResult> {
+  const body = (rawBody ?? {}) as {
+    storeId?: unknown
+    audioBase64?: unknown
+    mimeType?: unknown
+    productNames?: unknown
+    pendingStep?: unknown
+  }
+  const requestedStoreId = typeof body.storeId === 'string' ? body.storeId.trim() : undefined
+  const authResult = await authorizeAndThrottleAiRequest(headers, requestedStoreId)
+  if (!authResult.ok) return authResult.result
+
   const ai = getGeminiClient()
   if (!ai) {
     return {
@@ -283,13 +798,6 @@ export async function processTranscribeRequest(rawBody: unknown): Promise<AiRout
         error: 'مفتاح GEMINI_API_KEY غير متوفر على الخادم. يرجى ضبطه في متغيرات البيئة (Environment Variables).',
       },
     }
-  }
-
-  const body = (rawBody ?? {}) as {
-    audioBase64?: unknown
-    mimeType?: unknown
-    productNames?: unknown
-    pendingStep?: unknown
   }
   const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : ''
   const mimeType = typeof body.mimeType === 'string' && body.mimeType.startsWith('audio/')
@@ -303,8 +811,11 @@ export async function processTranscribeRequest(rawBody: unknown): Promise<AiRout
     : []
   const pendingStep = typeof body.pendingStep === 'string' ? body.pendingStep.trim().slice(0, 30) : ''
 
-  if (!audioBase64 || audioBase64.length > 7_000_000) {
-    return { status: 400, data: { error: 'بيانات الصوت غير صالحة أو كبيرة جداً.' } }
+  if (!audioBase64) {
+    return { status: 400, data: { error: 'بيانات الصوت غير صالحة.' } }
+  }
+  if (audioBase64.length > MAX_AUDIO_BASE64_CHARS) {
+    return { status: 413, data: { error: 'حجم التسجيل الصوتي كبير جداً (الحد الأقصى 4MB). سجّل جملة أقصر.' } }
   }
 
   const transcribePrompt = [
@@ -337,6 +848,7 @@ export async function processTranscribeRequest(rawBody: unknown): Promise<AiRout
     }
     return { status: 200, data: { text } }
   } catch (err) {
+    console.error('[ai/transcribe error]', err)
     const mapped = mapGeminiError(err)
     return {
       status: mapped.status,
@@ -348,18 +860,12 @@ export async function processTranscribeRequest(rawBody: unknown): Promise<AiRout
   }
 }
 
-export async function processParseSaleRequest(rawBody: unknown): Promise<AiRouteResult> {
-  const ai = getGeminiClient()
-  if (!ai) {
-    return {
-      status: 503,
-      data: {
-        error: 'مفتاح GEMINI_API_KEY غير متوفر على الخادم. يرجى ضبطه في متغيرات البيئة (Environment Variables).',
-      },
-    }
-  }
-
+export async function processParseSaleRequest(
+  rawBody: unknown,
+  headers?: IncomingHttpHeaders,
+): Promise<AiRouteResult> {
   const body = (rawBody ?? {}) as {
+    storeId?: unknown
     transcript?: unknown
     currency?: unknown
     triggerPrefix?: unknown
@@ -369,6 +875,19 @@ export async function processParseSaleRequest(rawBody: unknown): Promise<AiRoute
     savedRules?: unknown
     pendingStep?: unknown
     pendingDraft?: unknown
+  }
+  const requestedStoreId = typeof body.storeId === 'string' ? body.storeId.trim() : undefined
+  const authResult = await authorizeAndThrottleAiRequest(headers, requestedStoreId)
+  if (!authResult.ok) return authResult.result
+
+  const ai = getGeminiClient()
+  if (!ai) {
+    return {
+      status: 503,
+      data: {
+        error: 'مفتاح GEMINI_API_KEY غير متوفر على الخادم. يرجى ضبطه في متغيرات البيئة (Environment Variables).',
+      },
+    }
   }
 
   const transcript = typeof body.transcript === 'string' ? body.transcript.trim().slice(0, 1000) : ''
@@ -398,7 +917,6 @@ export async function processParseSaleRequest(rawBody: unknown): Promise<AiRoute
     ? body.customers.slice(0, 120).map((c) => ({
         id: String((c as CatalogCustomerPayload)?.id ?? ''),
         name: String((c as CatalogCustomerPayload)?.name ?? '').slice(0, 120),
-        phone: typeof (c as CatalogCustomerPayload)?.phone === 'string' ? (c as CatalogCustomerPayload).phone!.slice(0, 40) : undefined,
       })).filter((c) => c.id && c.name)
     : []
 
@@ -451,7 +969,7 @@ export async function processParseSaleRequest(rawBody: unknown): Promise<AiRoute
     ...(pendingDraft ? { pendingDraft } : {}),
     ...(savedRules.length ? { rules: savedRules } : {}),
     products: products.map((p) => [p.id, p.name, p.unit, p.sell, p.qty]),
-    ...(customers.length ? { customers: customers.map((c) => [c.id, c.name, c.phone ?? '']) } : {}),
+    ...(customers.length ? { customers: customers.map((c) => [c.id, c.name]) } : {}),
   }
 
   try {
@@ -544,6 +1062,7 @@ export async function processParseSaleRequest(rawBody: unknown): Promise<AiRoute
     const parsed = JSON.parse(jsonStr) as Record<string, unknown>
     return { status: 200, data: parsed }
   } catch (err) {
+    console.error('[ai/parse-sale error]', err)
     const mapped = mapGeminiError(err)
     return {
       status: mapped.status,
@@ -558,18 +1077,26 @@ export async function processParseSaleRequest(rawBody: unknown): Promise<AiRoute
 export async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<unknown> {
   if (req.body !== undefined) {
     if (typeof req.body === 'string') {
+      if (Buffer.byteLength(req.body, 'utf8') > MAX_AI_REQUEST_BYTES) {
+        throw new PayloadTooLargeError()
+      }
       try { return JSON.parse(req.body) } catch { return {} }
+    }
+    if (req.body && typeof req.body === 'object') {
+      const approxBytes = Buffer.byteLength(JSON.stringify(req.body), 'utf8')
+      if (approxBytes > MAX_AI_REQUEST_BYTES) {
+        throw new PayloadTooLargeError()
+      }
     }
     return req.body
   }
   const chunks: Buffer[] = []
   let totalBytes = 0
-  const maxBytes = 8 * 1024 * 1024
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     totalBytes += buf.length
-    if (totalBytes > maxBytes) {
-      throw new Error('Request body too large')
+    if (totalBytes > MAX_AI_REQUEST_BYTES) {
+      throw new PayloadTooLargeError()
     }
     chunks.push(buf)
   }
@@ -582,29 +1109,53 @@ export async function readJsonBody(req: IncomingMessage & { body?: unknown }): P
 export function sendJson(res: ServerResponse, status: number, data: Record<string, unknown>): void {
   res.statusCode = status
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
   res.end(JSON.stringify(data))
 }
 
 export function sendText(res: ServerResponse, status: number, contentType: string, text: string): void {
   res.statusCode = status
   res.setHeader('Content-Type', contentType)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
   res.end(text)
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+const VALID_HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/
+
 export function resolveOriginFromHeaders(headers: IncomingHttpHeaders): string {
-  const rawHost = headers['x-forwarded-host'] ?? headers.host ?? 'localhost:3000'
-  const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost).split(',')[0].trim()
+  const rawHost = headers['x-forwarded-host'] ?? headers.host ?? ''
+  const candidateHost = (Array.isArray(rawHost) ? rawHost[0] : rawHost).split(',')[0].trim()
+  const fallbackHost = (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || 'localhost:3000').trim()
+  const host =
+    candidateHost && candidateHost.length <= 253 && VALID_HOST_HEADER_RE.test(candidateHost) && !candidateHost.includes('..')
+      ? candidateHost
+      : VALID_HOST_HEADER_RE.test(fallbackHost)
+        ? fallbackHost
+        : 'localhost:3000'
+
   const rawProto = headers['x-forwarded-proto']
-  const proto = rawProto
-    ? (Array.isArray(rawProto) ? rawProto[0] : rawProto).split(',')[0].trim()
-    : host.startsWith('localhost') || host.startsWith('127.0.0.1')
-      ? 'http'
-      : 'https'
+  const candidateProto = rawProto ? (Array.isArray(rawProto) ? rawProto[0] : rawProto).split(',')[0].trim().toLowerCase() : ''
+  const proto =
+    candidateProto === 'http' || candidateProto === 'https'
+      ? candidateProto
+      : host.startsWith('localhost') || host.startsWith('127.0.0.1')
+        ? 'http'
+        : 'https'
   return `${proto}://${host}`
 }
 
 export function buildRobotsTxt(origin: string): string {
-  const cleanOrigin = origin.replace(/\/+$/, '')
+  const cleanOrigin = origin.replace(/[\r\n\x00-\x1f\x7f]/g, '').replace(/\/+$/, '')
   return [
     'User-agent: *',
     'Allow: /',
@@ -617,7 +1168,7 @@ export function buildRobotsTxt(origin: string): string {
 }
 
 export function buildSitemapXml(origin: string): string {
-  const cleanOrigin = origin.replace(/\/+$/, '')
+  const cleanOrigin = origin.replace(/[\r\n\x00-\x1f\x7f]/g, '').replace(/\/+$/, '')
   const urls = [
     { loc: `${cleanOrigin}/`, changefreq: 'weekly', priority: '1.0' },
     { loc: `${cleanOrigin}/register`, changefreq: 'monthly', priority: '0.8' },
@@ -626,7 +1177,7 @@ export function buildSitemapXml(origin: string): string {
   const items = urls
     .map(
       (u) =>
-        `  <url>\n    <loc>${u.loc}</loc>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
+        `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
     )
     .join('\n')
   return [

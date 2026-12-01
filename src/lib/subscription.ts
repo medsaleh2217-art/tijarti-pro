@@ -12,6 +12,8 @@ export const DEFAULT_PAYMENT_METHODS: PaymentMethodAccount[] = [
   },
 ]
 
+export const MAX_PAYMENT_METHODS = 10
+
 export function sanitizePaymentMethods(list: PaymentMethodAccount[]): PaymentMethodAccount[] {
   return list
     .map((m, idx) => ({
@@ -23,7 +25,7 @@ export function sanitizePaymentMethods(list: PaymentMethodAccount[]): PaymentMet
       active: m.active !== false,
     }))
     .filter((m) => m.provider.length > 0 && m.number.length > 0)
-    .slice(0, 20)
+    .slice(0, MAX_PAYMENT_METHODS)
 }
 
 export function resolvePaymentMethods(

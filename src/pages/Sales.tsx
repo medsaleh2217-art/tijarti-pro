@@ -202,7 +202,7 @@ export default function Sales() {
               {shown.map((p) => (
                 <button key={p.id} onClick={() => add(p)} disabled={p.qty <= 0}
                   className="card flex flex-col items-start gap-1 p-3 text-start transition hover:border-brand-500 hover:shadow disabled:opacity-50">
-                  {p.image && <img src={p.image} alt="" className="mb-1 h-16 w-full rounded-lg object-cover" />}
+                  {p.image && <img src={p.image} alt="" loading="lazy" className="mb-1 h-16 w-full rounded-lg object-cover" />}
                   <span className="line-clamp-2 text-sm font-bold text-navy-900">{p.name}</span>
                   <span className="font-extrabold text-brand-600">{formatMoney(p.sell, store.currency)}</span>
                   <span className="text-xs text-slate-500">{p.qty <= 0 ? <Badge tone="red">نفد</Badge> : `المتوفر ${formatNum(p.qty)} ${p.unit}`}</span>
@@ -221,21 +221,31 @@ export default function Sales() {
 
 function SalesList({ onOpen }: { onOpen: (s: WithId<Sale>) => void }) {
   const { store } = useAuth()
-  const { data } = useCol<Sale>('sales')
+  const [limitCount, setLimitCount] = useState(50)
+  const { data } = useCol<Sale>('sales', { orderField: 'createdAt', limitCount })
   if (!store) return null
   return data.length === 0 ? <div className="card"><Empty text="لا توجد مبيعات بعد" /></div> : (
-    <div className="card divide-y divide-slate-100">
-      {data.slice(0, 50).map((s) => (
-        <button key={s.id} onClick={() => onOpen(s)} className="flex w-full items-center justify-between p-3 text-start hover:bg-slate-50">
-          <div>
-            <div className="font-bold" dir="ltr">S-{String(s.number).padStart(4, '0')}</div>
-            <div className="text-xs text-slate-500">
-              {s.customerName ?? 'زبون نقدي'}{s.customerPhone ? ` · ${s.customerPhone}` : ''} · {new Date(s.createdAt).toLocaleString('ar-MR-u-nu-latn')}
+    <div className="space-y-4">
+      <div className="card divide-y divide-slate-100">
+        {data.map((s) => (
+          <button key={s.id} onClick={() => onOpen(s)} className="flex w-full items-center justify-between p-3 text-start hover:bg-slate-50">
+            <div>
+              <div className="font-bold" dir="ltr">S-{String(s.number).padStart(4, '0')}</div>
+              <div className="text-xs text-slate-500">
+                {s.customerName ?? 'زبون نقدي'}{s.customerPhone ? ` · ${s.customerPhone}` : ''} · {new Date(s.createdAt).toLocaleString('ar-MR-u-nu-latn')}
+              </div>
             </div>
-          </div>
-          <div className="text-end font-extrabold text-navy-900">{formatMoney(s.total, store.currency)}{s.remaining > 0 && <div className="text-xs font-bold text-rose-600">دين {formatMoney(s.remaining, store.currency)}</div>}</div>
-        </button>
-      ))}
+            <div className="text-end font-extrabold text-navy-900">{formatMoney(s.total, store.currency)}{s.remaining > 0 && <div className="text-xs font-bold text-rose-600">دين {formatMoney(s.remaining, store.currency)}</div>}</div>
+          </button>
+        ))}
+      </div>
+      {data.length >= limitCount && (
+        <div className="flex justify-center">
+          <button type="button" className="btn-ghost" onClick={() => setLimitCount((n) => n + 50)}>
+            عرض المزيد
+          </button>
+        </div>
+      )}
     </div>
   )
 }

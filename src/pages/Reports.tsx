@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ClipboardCheck, Download, FileSpreadsheet, TrendingDown, TrendingUp } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { useCol } from '../lib/db'
-import { calcProfit, startOfMonth, ymd } from '../lib/calc'
+import { fetchColOnce, useCol } from '../lib/db'
+import { DAY, calcProfit, startOfDay, startOfMonth, ymd } from '../lib/calc'
 import { buildDailyReportData } from '../lib/dailyReport'
 import { downloadPdf, exportXlsx } from '../lib/export'
 import {
@@ -30,16 +30,27 @@ export default function Reports() {
   const toast = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedReportId = searchParams.get('reportId')
-  const { data: sales, loading } = useCol<Sale>('sales')
-  const { data: expenses } = useCol<Expense>('expenses')
+  const [from, setFrom] = useState(() => ymd(startOfMonth(Date.now())))
+  const [to, setTo] = useState(() => ymd(Date.now()))
+  const [twoDaysStartMs] = useState(() => startOfDay(Date.now() - DAY))
+  const [todayEndMs] = useState(() => startOfDay(Date.now()) + DAY - 1)
+  const twoDaysStartDate = useMemo(() => ymd(twoDaysStartMs), [twoDaysStartMs])
+  const todayDate = useMemo(() => ymd(todayEndMs), [todayEndMs])
+
+  const s0 = parseLocalDayStart(from), s1 = parseLocalDayEnd(to)
+  const querySinceMs = Math.min(s0, twoDaysStartMs)
+  const queryUntilMs = Math.max(s1, todayEndMs)
+  const querySinceDate = from < twoDaysStartDate ? from : twoDaysStartDate
+  const queryUntilDate = to > todayDate ? to : todayDate
+
+  const { data: sales, loading } = useCol<Sale>('sales', { sinceMs: querySinceMs, untilMs: queryUntilMs })
+  const { data: expenses } = useCol<Expense>('expenses', { sinceDate: querySinceDate, untilDate: queryUntilDate, dateField: 'date' })
   const { data: products } = useCol<Product>('products')
   const { data: customers } = useCol<Party>('customers')
   const { data: suppliers } = useCol<Party>('suppliers')
-  const { data: cash } = useCol<CashMove>('cashMoves')
-  const { data: dailyReports } = useCol<DailyReport>('dailyReports')
+  const { data: cash } = useCol<CashMove>('cashMoves', { sinceMs: querySinceMs, untilMs: queryUntilMs })
+  const { data: dailyReports } = useCol<DailyReport>('dailyReports', { orderField: 'createdAt', limitCount: 30 })
   const [rep, setRep] = useState<Rep>('daily')
-  const [from, setFrom] = useState(ymd(startOfMonth(Date.now())))
-  const [to, setTo] = useState(ymd(Date.now()))
   const [viewMode, setViewMode] = useState<'submitted' | 'live'>('submitted')
   const [exportTarget, setExportTarget] = useState<'xlsx' | 'pdf' | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -68,7 +79,6 @@ export default function Reports() {
     [sales, expenses, products],
   )
 
-  const s0 = parseLocalDayStart(from), s1 = parseLocalDayEnd(to)
   const S = useMemo(() => sales.filter((s) => s.createdAt >= s0 && s.createdAt <= s1), [sales, s0, s1])
   const E = useMemo(() => expenses.filter((e) => { const t = parseLocalDayStart(e.date); return t >= s0 && t <= s1 }), [expenses, s0, s1])
 
@@ -116,14 +126,37 @@ export default function Reports() {
     if (!store || !exportTarget) return
     setExporting(true)
     try {
+      const hasRangeDates = period.scope === 'range' && Boolean(period.from && period.to)
+      const needsHistoricalFetch =
+        period.scope === 'all' ||
+        (hasRangeDates &&
+          (parseLocalDayStart(period.from!) < querySinceMs || parseLocalDayEnd(period.to!) > queryUntilMs))
+      let expSales = sales
+      let expExpenses = expenses
+      let expCash = cash
+      if (needsHistoricalFetch) {
+        const msOpts =
+          period.scope === 'range' && period.from && period.to
+            ? { sinceMs: parseLocalDayStart(period.from), untilMs: parseLocalDayEnd(period.to) }
+            : {}
+        const dateOpts =
+          period.scope === 'range' && period.from && period.to
+            ? { sinceDate: period.from, untilDate: period.to, dateField: 'date' }
+            : {}
+        ;[expSales, expExpenses, expCash] = await Promise.all([
+          fetchColOnce<Sale>(store.id, 'sales', msOpts),
+          fetchColOnce<Expense>(store.id, 'expenses', dateOpts),
+          fetchColOnce<CashMove>(store.id, 'cashMoves', msOpts),
+        ])
+      }
       const built = buildReportTable({
         rep,
-        sales,
-        expenses,
+        sales: expSales,
+        expenses: expExpenses,
         products,
         customers,
         suppliers,
-        cash,
+        cash: expCash,
         period,
         currency: store.currency,
       })

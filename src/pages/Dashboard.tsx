@@ -10,30 +10,48 @@ import { formatMoney } from '../lib/format'
 import type { Expense, Party, Product, Sale } from '../lib/types'
 import { Confirm, Spinner, Stat, Tabs, useToast } from '../components/ui'
 
-type Range = 'week' | 'month' | 'year' | 'custom'
+type Range = 'week' | 'month' | '6months' | 'year' | 'custom'
 const COLORS = ['#0b2447', '#16a34a', '#1d4380', '#f59e0b', '#e11d48', '#64748b', '#0891b2', '#7c3aed']
 
 export default function Dashboard() {
-  const { store, member, user, role, can } = useAuth()
+  const { store, member, user, role, plan, can } = useAuth()
   const toast = useToast()
-  const { data: sales, loading } = useCol<Sale>('sales')
-  const { data: expenses } = useCol<Expense>('expenses')
-  const { data: products } = useCol<Product>('products')
-  const { data: customers } = useCol<Party>('customers')
-  const { data: suppliers } = useCol<Party>('suppliers')
   const [range, setRange] = useState<Range>('month')
-  const [from, setFrom] = useState(ymd(Date.now() - 30 * DAY))
-  const [to, setTo] = useState(ymd(Date.now()))
+  const [anchorToday] = useState(() => startOfDay(Date.now()))
+  const [from, setFrom] = useState(() => ymd(Date.now() - 30 * DAY))
+  const [to, setTo] = useState(() => ymd(Date.now()))
   const [busyDemo, setBusyDemo] = useState(false)
   const [confirmDemo, setConfirmDemo] = useState<'load' | 'clear' | null>(null)
 
-  const now = Date.now()
-  const [start, end] = useMemo(() => {
-    if (range === 'week') return [startOfDay(now - 6 * DAY), now]
-    if (range === 'month') return [startOfMonth(now), now]
-    if (range === 'year') return [new Date(new Date().getFullYear(), 0, 1).getTime(), now]
-    return [new Date(from).getTime(), new Date(to).getTime() + DAY - 1]
-  }, [range, from, to, now])
+  const [start, end, querySinceMs] = useMemo(() => {
+    const endDay = anchorToday + DAY - 1
+    const monthStart = startOfMonth(anchorToday)
+    const weekStart = startOfDay(anchorToday - 6 * DAY)
+    const baseMin = Math.min(monthStart, weekStart)
+
+    if (range === 'week') return [weekStart, endDay, baseMin]
+    if (range === 'month') return [monthStart, endDay, baseMin]
+    if (range === '6months') {
+      const d = new Date(anchorToday)
+      const s6 = new Date(d.getFullYear(), d.getMonth() - 5, 1).getTime()
+      return [s6, endDay, Math.min(s6, baseMin)]
+    }
+    if (range === 'year') {
+      const sy = new Date(new Date(anchorToday).getFullYear(), 0, 1).getTime()
+      return [sy, endDay, Math.min(sy, baseMin)]
+    }
+    const cs = Number.isFinite(new Date(from).getTime()) ? startOfDay(new Date(from).getTime()) : monthStart
+    const ce = Number.isFinite(new Date(to).getTime()) ? startOfDay(new Date(to).getTime()) + DAY - 1 : endDay
+    return [cs, ce, Math.min(cs, baseMin)]
+  }, [range, from, to, anchorToday])
+
+  const querySinceDate = useMemo(() => ymd(querySinceMs), [querySinceMs])
+
+  const { data: sales, loading } = useCol<Sale>('sales', { sinceMs: querySinceMs })
+  const { data: expenses } = useCol<Expense>('expenses', { sinceDate: querySinceDate, dateField: 'date' })
+  const { data: products } = useCol<Product>('products')
+  const { data: customers } = useCol<Party>('customers')
+  const { data: suppliers } = useCol<Party>('suppliers')
 
   const inRange = useMemo(() => sales.filter((s) => s.createdAt >= start && s.createdAt <= end), [sales, start, end])
   const expRange = useMemo(() => expenses.filter((e) => { const t = new Date(e.date).getTime(); return t >= startOfDay(start) && t <= end }), [expenses, start, end])
@@ -66,7 +84,7 @@ export default function Dashboard() {
 
   const monthly = useMemo(() => {
     const out: { label: string; sales: number; profit: number }[] = []
-    const d = new Date()
+    const d = new Date(anchorToday)
     for (let i = 5; i >= 0; i--) {
       const m = new Date(d.getFullYear(), d.getMonth() - i, 1)
       const key = ymd(m).slice(0, 7)
@@ -75,7 +93,7 @@ export default function Dashboard() {
       out.push({ label: key, sales: r2(ss.reduce((a, s) => a + netSales(s), 0)), profit: calcProfit(ss, ee).net })
     }
     return out
-  }, [sales, expenses])
+  }, [sales, expenses, anchorToday])
 
   if (!store) return null
   if (loading) return <Spinner />
@@ -84,8 +102,8 @@ export default function Dashboard() {
   const manage = role === 'owner' || role === 'manager'
   const demoActive = products.some((p) => p.demo) || sales.some((s) => s.demo) || expenses.some((e) => e.demo)
   const needsStart = products.length === 0 || sales.length === 0
-  const today = sales.filter((s) => s.createdAt >= startOfDay(now))
-  const monthSales = sales.filter((s) => s.createdAt >= startOfMonth(now))
+  const today = sales.filter((s) => s.createdAt >= anchorToday)
+  const monthSales = sales.filter((s) => s.createdAt >= startOfMonth(anchorToday))
   const p = calcProfit(inRange, expRange)
   const stockValue = r2(products.reduce((a, x) => a + Math.max(0, x.qty) * x.buy, 0))
   const sum = (l: Sale[]) => r2(l.reduce((a, s) => a + netSales(s), 0))
@@ -97,7 +115,7 @@ export default function Dashboard() {
     setBusyDemo(true)
     try {
       if (action === 'load') {
-        await loadDemo(store.id, who)
+        await loadDemo(store.id, who, { includeSuppliers: plan.features.suppliers })
         toast('تم تحميل بيانات تجريبية للاستكشاف')
       } else {
         await clearDemo(store.id)
@@ -118,7 +136,7 @@ export default function Dashboard() {
           <p className="text-sm text-slate-500">ملخص أداء متجرك وحساباته اليومية.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Tabs value={range} onChange={setRange} items={[['week', 'الأسبوع'], ['month', 'الشهر'], ['year', 'السنة'], ['custom', 'فترة محددة']]} />
+          <Tabs value={range} onChange={setRange} items={[['week', 'الأسبوع'], ['month', 'الشهر'], ['6months', '6 أشهر'], ['year', 'السنة'], ['custom', 'فترة محددة']]} />
           {range === 'custom' && (
             <div className="flex items-center gap-2">
               <input type="date" dir="ltr" className="input !w-40" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -212,7 +230,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-3 gap-2">
           <Stat label="المنتجات" value={String(products.length)} />
           <Stat label="الزبائن" value={String(customers.length)} />
-          <Stat label="الفواتير" value={String(sales.length)} />
+          <Stat label="فواتير الفترة" value={String(inRange.length)} />
         </div>
       </div>
 
@@ -230,7 +248,15 @@ export default function Dashboard() {
           <BarChart data={top} layout="vertical"><CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" /><XAxis type="number" fontSize={11} /><YAxis type="category" dataKey="name" fontSize={11} width={90} orientation="right" /><Tooltip /><Bar dataKey="qty" name="الكمية" fill="#16a34a" radius={4} /></BarChart>
         </Chart>
         <div className="lg:col-span-2">
-          <Chart title="مقارنة آخر 6 أشهر: المبيعات والأرباح" empty={monthly.every((m) => !m.sales && !m.profit)}>
+          <Chart
+            title="مقارنة آخر 6 أشهر: المبيعات والأرباح"
+            empty={monthly.every((m) => !m.sales && !m.profit)}
+            action={(range === 'week' || range === 'month') ? (
+              <button type="button" className="btn-ghost !py-1 text-xs" onClick={() => setRange('6months')}>
+                تحميل بيانات 6 أشهر
+              </button>
+            ) : undefined}
+          >
             <BarChart data={monthly}><CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" /><XAxis dataKey="label" fontSize={11} /><YAxis fontSize={11} width={50} orientation="right" /><Tooltip formatter={tip} /><Legend /><Bar dataKey="sales" name="المبيعات" fill="#0b2447" radius={4} /><Bar dataKey="profit" name="صافي الربح" fill="#16a34a" radius={4} /></BarChart>
           </Chart>
         </div>
@@ -255,10 +281,13 @@ export default function Dashboard() {
   )
 }
 
-function Chart({ title, empty, children }: { title: string; empty: boolean; children: React.ReactElement }) {
+function Chart({ title, empty, action, children }: { title: string; empty: boolean; action?: React.ReactNode; children: React.ReactElement }) {
   return (
     <div className="card p-5">
-      <h3 className="mb-4 font-bold text-navy-900">{title}</h3>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold text-navy-900">{title}</h3>
+        {action}
+      </div>
       {empty ? <div className="grid h-56 place-items-center rounded-xl border border-dashed border-slate-200 px-4 text-center text-sm text-slate-500">لا توجد بيانات في هذه الفترة — يظهر الرسم البياني تلقائياً بعد تسجيل أول مبيعات أو مصاريف.</div>
         : <div dir="ltr" className="h-56"><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div>}
     </div>

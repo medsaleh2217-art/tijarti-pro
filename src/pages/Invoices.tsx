@@ -13,15 +13,17 @@ type Filter = 'all' | 'sale' | 'purchase' | 'payment'
 export default function Invoices() {
   const { store, user, member, role } = useAuth()
   const toast = useToast()
-  const { data: sales, loading } = useCol<Sale>('sales')
-  const { data: purchases } = useCol<Purchase>('purchases', role !== 'sales')
-  const { data: payments } = useCol<Payment>('payments')
+  const [pageLimit, setPageLimit] = useState(60)
+  const { data: sales, loading } = useCol<Sale>('sales', { orderField: 'createdAt', limitCount: pageLimit })
+  const { data: purchases } = useCol<Purchase>('purchases', { enabled: role !== 'sales', orderField: 'createdAt', limitCount: pageLimit })
+  const { data: payments } = useCol<Payment>('payments', { orderField: 'createdAt', limitCount: pageLimit })
   const [q, setQ] = useState('')
   const [f, setF] = useState<Filter>('all')
   const [view, setView] = useState<InvoiceDoc | null>(null)
   const [ret, setRet] = useState<WithId<Sale> | null>(null)
   const [qtys, setQtys] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
+  const hasMore = sales.length >= pageLimit || purchases.length >= pageLimit || payments.length >= pageLimit
 
   const all = useMemo<InvoiceDoc[]>(() => [
     ...sales.map((d) => ({ type: 'sale', doc: d }) as InvoiceDoc),
@@ -57,26 +59,35 @@ export default function Invoices() {
       <div className="mb-4 max-w-sm"><SearchBox value={q} onChange={setQ} placeholder="بحث برقم الفاتورة أو الاسم أو الهاتف" /></div>
 
       {rows.length === 0 ? <div className="card"><Empty text="لا توجد فواتير" /></div> : (
-        <Table head={['الرقم', 'النوع', 'الاسم والهاتف', 'التاريخ', 'المبلغ', '']}>
-          {rows.slice(0, 200).map((d) => (
-            <tr key={d.type + d.doc.id} className="hover:bg-slate-50">
-              <td className="cursor-pointer px-4 py-3 font-bold" dir="ltr" onClick={() => setView(d)}>{invoiceNumber(d)}</td>
-              <td className="px-4 py-3"><Badge tone={d.type === 'sale' ? 'green' : d.type === 'purchase' ? 'blue' : 'amber'}>{d.type === 'sale' ? 'بيع' : d.type === 'purchase' ? 'شراء' : 'تسديد'}</Badge>{d.type === 'sale' && (d.doc.returnedTotal ?? 0) > 0 && <Badge tone="red">مرتجع</Badge>}</td>
-              <td className="px-4 py-3">
-                <div className="font-semibold text-navy-900">{name(d)}</div>
-                {phone(d) && <div className="text-xs text-slate-500" dir="ltr">{phone(d)}</div>}
-              </td>
-              <td className="px-4 py-3">{formatDateTime(d.doc.createdAt)}</td>
-              <td className="px-4 py-3 font-bold">{formatMoney(amt(d), cur)}</td>
-              <td className="whitespace-nowrap px-4 py-3 text-end">
-                <button className="btn-ghost !px-3 !py-1.5" onClick={() => setView(d)}>عرض</button>
-                {d.type === 'sale' && canReturn && d.doc.items.some((i) => i.qty > (i.returned ?? 0)) && (
-                  <button className="btn-ghost ms-1 !px-3 !py-1.5" onClick={() => { setRet(d.doc); setQtys(d.doc.items.map(() => 0)) }}><Undo2 size={14} /> مرتجع</button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </Table>
+        <>
+          <Table head={['الرقم', 'النوع', 'الاسم والهاتف', 'التاريخ', 'المبلغ', '']}>
+            {rows.map((d) => (
+              <tr key={d.type + d.doc.id} className="hover:bg-slate-50">
+                <td className="cursor-pointer px-4 py-3 font-bold" dir="ltr" onClick={() => setView(d)}>{invoiceNumber(d)}</td>
+                <td className="px-4 py-3"><Badge tone={d.type === 'sale' ? 'green' : d.type === 'purchase' ? 'blue' : 'amber'}>{d.type === 'sale' ? 'بيع' : d.type === 'purchase' ? 'شراء' : 'تسديد'}</Badge>{d.type === 'sale' && (d.doc.returnedTotal ?? 0) > 0 && <Badge tone="red">مرتجع</Badge>}</td>
+                <td className="px-4 py-3">
+                  <div className="font-semibold text-navy-900">{name(d)}</div>
+                  {phone(d) && <div className="text-xs text-slate-500" dir="ltr">{phone(d)}</div>}
+                </td>
+                <td className="px-4 py-3">{formatDateTime(d.doc.createdAt)}</td>
+                <td className="px-4 py-3 font-bold">{formatMoney(amt(d), cur)}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-end">
+                  <button className="btn-ghost !px-3 !py-1.5" onClick={() => setView(d)}>عرض</button>
+                  {d.type === 'sale' && canReturn && d.doc.items.some((i) => i.qty > (i.returned ?? 0)) && (
+                    <button className="btn-ghost ms-1 !px-3 !py-1.5" onClick={() => { setRet(d.doc); setQtys(d.doc.items.map(() => 0)) }}><Undo2 size={14} /> مرتجع</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </Table>
+          {hasMore && (
+            <div className="mt-4 flex justify-center">
+              <button type="button" className="btn-ghost" onClick={() => setPageLimit((n) => n + 60)}>
+                عرض المزيد
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {view && <Invoice inv={view} onClose={() => setView(null)} />}

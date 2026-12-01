@@ -13,6 +13,10 @@ service cloud.firestore {
     function isOptStr(d, k, max) { return !(k in d) || d[k] == null || (d[k] is string && d[k].size() <= max); }
     function isOptNum(d, k) { return !(k in d) || d[k] == null || isNum(d[k]); }
     function isOptBool(d, k) { return !(k in d) || d[k] == null || d[k] is bool; }
+    function isValidDataImageOpt(d, k) {
+      return !(k in d) || d[k] == null || d[k] == ''
+        || (d[k] is string && d[k].size() <= 300000 && d[k].matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
 
     function isAdmin() {
       return isSignedIn()
@@ -35,11 +39,8 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
         || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) != true;
     }
-    function hasMemberRoleFast(sid, roles) {
-      return isSignedIn()
-        && exists(memberPath(sid))
-        && memberDoc(sid).active == true
-        && memberDoc(sid).role in roles;
+    function approxEq(a, b) {
+      return (a - b) <= 0.02 && (b - a) <= 0.02;
     }
     function isMemberBase(sid) {
       return isSignedIn()
@@ -106,13 +107,24 @@ service cloud.firestore {
         && m.active is bool;
     }
 
+    function hasValidPaymentMethods(list) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() <= 0 || isValidPaymentMethod(list[0]))
+        && (list.size() <= 1 || isValidPaymentMethod(list[1]))
+        && (list.size() <= 2 || isValidPaymentMethod(list[2]))
+        && (list.size() <= 3 || isValidPaymentMethod(list[3]))
+        && (list.size() <= 4 || isValidPaymentMethod(list[4]))
+        && (list.size() <= 5 || isValidPaymentMethod(list[5]))
+        && (list.size() <= 6 || isValidPaymentMethod(list[6]))
+        && (list.size() <= 7 || isValidPaymentMethod(list[7]))
+        && (list.size() <= 8 || isValidPaymentMethod(list[8]))
+        && (list.size() <= 9 || isValidPaymentMethod(list[9]));
+    }
+
     function isValidPlatformSettings(d) {
       return d.keys().hasOnly(['paymentMethods', 'paymentInfo', 'supportPhone', 'supportEmail'])
-        && (!('paymentMethods' in d) || (
-          d.paymentMethods is list
-          && d.paymentMethods.size() <= 20
-          && (d.paymentMethods.size() == 0 || isValidPaymentMethod(d.paymentMethods[0]))
-        ))
+        && (!('paymentMethods' in d) || hasValidPaymentMethods(d.paymentMethods))
         && isOptStr(d, 'paymentInfo', 4000)
         && isOptStr(d, 'supportPhone', 40)
         && isOptStr(d, 'supportEmail', 180);
@@ -171,6 +183,26 @@ service cloud.firestore {
         && d.voiceFeedback is bool;
     }
 
+    function isValidCountersMap(c) {
+      return c is map
+        && c.keys().hasOnly(['sale', 'purchase', 'payment'])
+        && (!('sale' in c) || (isNum(c.sale) && c.sale >= 0))
+        && (!('purchase' in c) || (isNum(c.purchase) && c.purchase >= 0))
+        && (!('payment' in c) || (isNum(c.payment) && c.payment >= 0));
+    }
+
+    function counterStepOk(oldC, newC, k) {
+      return newC.get(k, 0) == oldC.get(k, 0)
+        || newC.get(k, 0) == oldC.get(k, 0) + 1;
+    }
+
+    function isValidCounterUpdate(oldC, newC) {
+      return isValidCountersMap(newC)
+        && counterStepOk(oldC, newC, 'sale')
+        && counterStepOk(oldC, newC, 'purchase')
+        && counterStepOk(oldC, newC, 'payment');
+    }
+
     function isValidStore(d) {
       return d.keys().hasAll(['name', 'ownerId', 'planId', 'status', 'currency', 'createdAt'])
         && d.keys().hasOnly(['name', 'ownerId', 'planId', 'planStartsAt', 'planExpires', 'planExpiresAt', 'status', 'currency', 'phone', 'address', 'logo', 'defaultMinStock', 'subAlertDays', 'aiSalesSettings', 'counters', 'createdAt'])
@@ -184,11 +216,11 @@ service cloud.firestore {
         && d.currency is string && d.currency.size() >= 1 && d.currency.size() <= 10
         && isOptStr(d, 'phone', 40)
         && isOptStr(d, 'address', 250)
-        && isOptStr(d, 'logo', 300000)
+        && isValidDataImageOpt(d, 'logo')
         && (!('defaultMinStock' in d) || d.defaultMinStock == null || (isNum(d.defaultMinStock) && d.defaultMinStock >= 0 && d.defaultMinStock <= 1000000))
         && (!('subAlertDays' in d) || d.subAlertDays == null || (isNum(d.subAlertDays) && d.subAlertDays >= 1 && d.subAlertDays <= 90))
         && (!('aiSalesSettings' in d) || d.aiSalesSettings == null || isValidAiSalesSettings(d.aiSalesSettings))
-        && (!('counters' in d) || d.counters is map)
+        && (!('counters' in d) || isValidCountersMap(d.counters))
         && isNum(d.createdAt);
     }
 
@@ -213,7 +245,7 @@ service cloud.firestore {
         && isNum(d.qty) && d.qty >= 0
         && isNum(d.min) && d.min >= 0
         && isOptStr(d, 'expiry', 30)
-        && isOptStr(d, 'image', 300000)
+        && isValidDataImageOpt(d, 'image')
         && isOptBool(d, 'demo')
         && isNum(d.createdAt);
     }
@@ -223,11 +255,17 @@ service cloud.firestore {
         && d.keys().hasOnly(['demo', 'number', 'items', 'subtotal', 'discount', 'total', 'paid', 'remaining', 'method', 'customerId', 'customerName', 'customerPhone', 'customerAddress', 'createdAt', 'by', 'returnedTotal', 'returnedCost', 'debtCredited'])
         && isNum(d.number) && d.number >= 0
         && d.items is list && d.items.size() > 0 && d.items.size() <= 200 && d.items[0] is map
-        && isNum(d.subtotal) && isNum(d.discount) && isNum(d.total) && isNum(d.paid) && isNum(d.remaining)
+        && isNum(d.subtotal) && d.subtotal >= 0
+        && isNum(d.discount) && d.discount >= 0 && d.discount <= d.subtotal + 0.02
+        && isNum(d.total) && d.total >= 0 && approxEq(d.total, d.subtotal - d.discount)
+        && isNum(d.paid) && d.paid >= 0 && d.paid <= d.total + 0.02
+        && isNum(d.remaining) && d.remaining >= 0 && approxEq(d.paid + d.remaining, d.total)
         && d.method in ['cash', 'credit', 'partial']
         && isOptStr(d, 'customerId', 128) && isOptStr(d, 'customerName', 120) && isOptStr(d, 'customerPhone', 40) && isOptStr(d, 'customerAddress', 250)
         && d.by is string && d.by.size() <= 120
-        && isOptNum(d, 'returnedTotal') && isOptNum(d, 'returnedCost') && isOptNum(d, 'debtCredited')
+        && (!('returnedTotal' in d) || d.returnedTotal == null || (isNum(d.returnedTotal) && d.returnedTotal >= 0 && d.returnedTotal <= d.total + 0.05))
+        && (!('returnedCost' in d) || d.returnedCost == null || (isNum(d.returnedCost) && d.returnedCost >= 0))
+        && (!('debtCredited' in d) || d.debtCredited == null || (isNum(d.debtCredited) && d.debtCredited >= 0 && d.debtCredited <= d.remaining + 0.02))
         && isOptBool(d, 'demo')
         && isNum(d.createdAt);
     }
@@ -237,7 +275,9 @@ service cloud.firestore {
         && d.keys().hasOnly(['number', 'items', 'total', 'paid', 'remaining', 'supplierId', 'supplierName', 'supplierPhone', 'supplierAddress', 'createdAt', 'by'])
         && isNum(d.number) && d.number >= 0
         && d.items is list && d.items.size() > 0 && d.items.size() <= 200 && d.items[0] is map
-        && isNum(d.total) && isNum(d.paid) && isNum(d.remaining)
+        && isNum(d.total) && d.total >= 0
+        && isNum(d.paid) && d.paid >= 0 && d.paid <= d.total + 0.02
+        && isNum(d.remaining) && d.remaining >= 0 && approxEq(d.paid + d.remaining, d.total)
         && isValidId(d.supplierId)
         && d.supplierName is string && d.supplierName.size() <= 120
         && isOptStr(d, 'supplierPhone', 40) && isOptStr(d, 'supplierAddress', 250)
@@ -277,7 +317,11 @@ service cloud.firestore {
         && isValidId(d.saleId)
         && isNum(d.saleNumber) && d.saleNumber >= 0
         && d.items is list && d.items.size() > 0 && d.items.size() <= 200 && d.items[0] is map
-        && isNum(d.total) && isNum(d.cost) && isNum(d.debtReduction) && isNum(d.cashRefund)
+        && isNum(d.total) && d.total >= 0
+        && isNum(d.cost) && d.cost >= 0
+        && isNum(d.debtReduction) && d.debtReduction >= 0
+        && isNum(d.cashRefund) && d.cashRefund >= 0
+        && approxEq(d.debtReduction + d.cashRefund, d.total)
         && isOptStr(d, 'customerId', 128)
         && d.by is string && d.by.size() <= 120
         && isNum(d.createdAt);
@@ -290,7 +334,7 @@ service cloud.firestore {
         && isNum(d.amount) && d.amount > 0
         && isOptStr(d, 'description', 300)
         && d.date is string && d.date.size() >= 8 && d.date.size() <= 20
-        && isOptStr(d, 'receipt', 300000)
+        && isValidDataImageOpt(d, 'receipt')
         && isOptBool(d, 'demo')
         && isNum(d.createdAt);
     }
@@ -301,7 +345,7 @@ service cloud.firestore {
         && d.type in ['in', 'out']
         && isNum(d.amount) && d.amount >= 0
         && d.reason is string && d.reason.size() >= 1 && d.reason.size() <= 240
-        && d.kind is string && d.kind.size() >= 1 && d.kind.size() <= 40
+        && d.kind in ['sale', 'purchase', 'payment', 'expense', 'return', 'manual', 'opening']
         && d.by is string && d.by.size() <= 120
         && isOptBool(d, 'demo')
         && isNum(d.createdAt);
@@ -404,9 +448,15 @@ service cloud.firestore {
       allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow list: if isAdmin();
       allow create: if isSignedIn() && isValidId(uid) && isValidUserProfile(incoming())
-                    && (request.auth.uid == uid || isManager(incoming().storeId))
                     && !('disabled' in incoming() && request.auth.uid == uid)
-                    && existsAfter(/databases/$(database)/documents/stores/$(incoming().storeId));
+                    && existsAfter(/databases/$(database)/documents/stores/$(incoming().storeId))
+                    && (
+                      (request.auth.uid == uid
+                        && getAfter(/databases/$(database)/documents/stores/$(incoming().storeId)).data.ownerId == uid)
+                      || (hasPaidPlan(incoming().storeId)
+                        && isManager(incoming().storeId)
+                        && existsAfter(/databases/$(database)/documents/stores/$(incoming().storeId)/members/$(uid)))
+                    );
       allow update: if isSignedIn() && isValidId(uid)
                     && incoming().createdAt == existing().createdAt
                     && incoming().storeId == existing().storeId
@@ -429,6 +479,8 @@ service cloud.firestore {
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isSignedIn() && isValidId(id) && isValidSubRequest(incoming())
                     && incoming().uid == request.auth.uid
+                    && incoming().planId in ['pro', 'business']
+                    && incoming().amount > 0
                     && incoming().status == 'pending'
                     && !('adminNote' in incoming())
                     && !('decidedAt' in incoming())
@@ -455,6 +507,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(id) && isValidComplaint(incoming())
                     && incoming().uid == request.auth.uid
                     && incoming().status == 'open'
+                    && !('reply' in incoming())
                     && isMember(incoming().storeId);
       allow update: if isAdmin() && isValidId(id) && isValidComplaint(incoming())
                     && incoming().uid == existing().uid
@@ -489,7 +542,7 @@ service cloud.firestore {
                       || (existing().status == 'active'
                           && isMemberBase(sid)
                           && incoming().diff(existing()).affectedKeys().hasOnly(['counters'])
-                          && incoming().counters is map)
+                          && isValidCounterUpdate(existing().get('counters', {}), incoming().counters))
                       || (existing().status == 'active'
                           && (
                             isAdmin()
@@ -501,7 +554,7 @@ service cloud.firestore {
                           && incoming().currency is string && incoming().currency.size() >= 1 && incoming().currency.size() <= 10
                           && isOptStr(incoming(), 'phone', 40)
                           && isOptStr(incoming(), 'address', 250)
-                          && isOptStr(incoming(), 'logo', 300000)
+                          && isValidDataImageOpt(incoming(), 'logo')
                           && (!('defaultMinStock' in incoming()) || incoming().defaultMinStock == null || (isNum(incoming().defaultMinStock) && incoming().defaultMinStock >= 0 && incoming().defaultMinStock <= 1000000))
                           && (!('subAlertDays' in incoming()) || incoming().subAlertDays == null || (isNum(incoming().subAlertDays) && incoming().subAlertDays >= 1 && incoming().subAlertDays <= 90)))
                       || (existing().status == 'active'
@@ -516,7 +569,7 @@ service cloud.firestore {
                       || (isValidStore(incoming()) && (
                         isAdmin()
                         || (existing().status == 'active' && isMemberBase(sid) && memberDoc(sid).role in ['owner', 'manager'] && (
-                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'logo', 'currency', 'defaultMinStock', 'subAlertDays', 'counters'])
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'logo', 'currency', 'defaultMinStock', 'subAlertDays'])
                           || (isExpiredStore(existing())
                               && incoming().planId == 'free'
                               && (!('planStartsAt' in incoming()) || incoming().planStartsAt == null)
@@ -533,7 +586,7 @@ service cloud.firestore {
         allow list: if isAdmin() || isManager(sid);
         allow create: if isSignedIn() && isValidId(uid) && isValidMember(incoming()) && (
           (request.auth.uid == uid && incoming().role == 'owner' && getAfter(/databases/$(database)/documents/stores/$(sid)).data.ownerId == uid)
-          || (isManager(sid) && incoming().role in ['manager', 'sales', 'inventory', 'accountant'])
+          || (hasPaidPlan(sid) && isManager(sid) && incoming().role in ['manager', 'sales', 'inventory', 'accountant'])
         );
         allow update: if isSignedIn() && isValidId(uid) && isValidMember(incoming())
                       && incoming().email == existing().email && (
@@ -545,59 +598,99 @@ service cloud.firestore {
 
       match /products/{id} {
         allow get, list: if hasRole(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant']);
-        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant']) && isValidProduct(incoming());
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory']) && isValidProduct(incoming())
+                      && (!('demo' in incoming()) || incoming().demo == false || isManager(sid));
         allow update: if isValidId(id)
                       && incoming().createdAt == existing().createdAt
+                      && (!('demo' in incoming()) || incoming().demo == existing().get('demo', false) || isManager(sid))
                       && (
-                        (hasMemberRoleFast(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant'])
+                        (hasRole(sid, ['owner', 'manager', 'inventory'])
+                            && incoming().diff(existing()).affectedKeys().hasOnly(['qty'])
+                            && isNum(incoming().qty) && incoming().qty >= 0)
+                        || (hasRole(sid, ['sales'])
+                            && incoming().diff(existing()).affectedKeys().hasOnly(['qty'])
+                            && isNum(incoming().qty) && incoming().qty >= 0
+                            && (
+                              incoming().qty >= existing().qty
+                              || getAfter(/databases/$(database)/documents/stores/$(sid)).data.get('counters', {}).get('sale', 0) == storeDoc(sid).get('counters', {}).get('sale', 0) + 1
+                            ))
+                        || (hasRole(sid, ['owner', 'manager', 'inventory'])
                             && incoming().diff(existing()).affectedKeys().hasOnly(['qty', 'buy'])
                             && (!('qty' in incoming().diff(existing()).affectedKeys()) || (isNum(incoming().qty) && incoming().qty >= 0))
                             && (!('buy' in incoming().diff(existing()).affectedKeys()) || (isNum(incoming().buy) && incoming().buy >= 0)))
-                        || (hasRole(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant']) && isValidProduct(incoming()))
+                        || (hasRole(sid, ['owner', 'manager', 'inventory']) && isValidProduct(incoming()))
                       );
         allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory']);
       }
 
       match /sales/{id} {
         allow get, list: if isMember(sid);
-        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidSale(incoming());
-        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidSale(incoming())
-                      && incoming().createdAt == existing().createdAt && incoming().number == existing().number;
-        allow delete: if isValidId(id) && isManager(sid) && existing().keys().hasAny(['demo']);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidSale(incoming())
+                      && (!('demo' in incoming()) || incoming().demo == false || isManager(sid));
+        allow update: if isValidId(id) && isValidSale(incoming())
+                      && incoming().createdAt == existing().createdAt && incoming().number == existing().number
+                      && (!('demo' in incoming()) || incoming().demo == existing().get('demo', false) || isManager(sid))
+                      && (
+                        isManager(sid)
+                        || (hasRole(sid, ['sales'])
+                            && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'returnedTotal', 'returnedCost', 'debtCredited'])
+                            && incoming().items.size() == existing().items.size()
+                            && (!('returnedTotal' in incoming()) || incoming().returnedTotal >= existing().get('returnedTotal', 0))
+                            && (!('returnedCost' in incoming()) || incoming().returnedCost >= existing().get('returnedCost', 0))
+                            && (!('debtCredited' in incoming()) || incoming().debtCredited >= existing().get('debtCredited', 0)))
+                      );
+        allow delete: if isValidId(id) && isManager(sid) && existing().get('demo', false) == true;
       }
 
       match /purchases/{id} {
         allow get, list: if hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']);
-        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']) && isValidPurchase(incoming());
+        allow create: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'inventory']) && isValidPurchase(incoming());
         allow update, delete: if false;
       }
 
       match /customers/{id} {
         allow get, list: if hasRole(sid, ['owner', 'manager', 'sales', 'accountant']);
-        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant']) && isValidParty(incoming());
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant']) && isValidParty(incoming())
+                      && (!('demo' in incoming()) || incoming().demo == false || isManager(sid));
         allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant'])
+                      && isValidParty(incoming())
                       && incoming().createdAt == existing().createdAt
+                      && (!('demo' in incoming()) || incoming().demo == existing().get('demo', false) || isManager(sid))
                       && (
-                        (incoming().diff(existing()).affectedKeys().hasOnly(['debt', 'phone', 'address'])
-                            && (!('debt' in incoming().diff(existing()).affectedKeys()) || (isNum(incoming().debt) && incoming().debt >= 0))
-                            && isOptStr(incoming(), 'phone', 40)
-                            && isOptStr(incoming(), 'address', 250))
-                        || isValidParty(incoming())
+                        isManager(sid)
+                        || (incoming().debt == existing().debt
+                            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'notes', 'products']))
+                        || (incoming().diff(existing()).affectedKeys().hasOnly(['debt', 'phone', 'address'])
+                            && (
+                              getAfter(/databases/$(database)/documents/stores/$(sid)).data.get('counters', {}).get('sale', 0) == storeDoc(sid).get('counters', {}).get('sale', 0) + 1
+                              || getAfter(/databases/$(database)/documents/stores/$(sid)).data.get('counters', {}).get('payment', 0) == storeDoc(sid).get('counters', {}).get('payment', 0) + 1
+                              || (hasRole(sid, ['sales']) && incoming().debt < existing().debt && incoming().diff(existing()).affectedKeys().hasOnly(['debt']))
+                            ))
                       );
-        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant']);
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant'])
+                      && (existing().debt == 0 || existing().get('demo', false) == true);
       }
 
       match /suppliers/{id} {
         allow get, list: if hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']);
-        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']) && isValidParty(incoming());
-        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant'])
+        allow create: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']) && isValidParty(incoming())
+                      && (!('demo' in incoming()) || incoming().demo == false || isManager(sid));
+        allow update: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant'])
+                      && isValidParty(incoming())
                       && incoming().createdAt == existing().createdAt
+                      && (!('demo' in incoming()) || incoming().demo == existing().get('demo', false) || isManager(sid))
                       && (
-                        (incoming().diff(existing()).affectedKeys().hasOnly(['debt'])
-                            && isNum(incoming().debt) && incoming().debt >= 0)
-                        || isValidParty(incoming())
+                        isManager(sid)
+                        || (incoming().debt == existing().debt
+                            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'notes', 'products']))
+                        || (incoming().diff(existing()).affectedKeys().hasOnly(['debt'])
+                            && (
+                              getAfter(/databases/$(database)/documents/stores/$(sid)).data.get('counters', {}).get('purchase', 0) == storeDoc(sid).get('counters', {}).get('purchase', 0) + 1
+                              || getAfter(/databases/$(database)/documents/stores/$(sid)).data.get('counters', {}).get('payment', 0) == storeDoc(sid).get('counters', {}).get('payment', 0) + 1
+                            ))
                       );
-        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']);
+        allow delete: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant'])
+                      && (existing().debt == 0 || existing().get('demo', false) == true);
       }
 
       match /payments/{id} {
@@ -614,17 +707,29 @@ service cloud.firestore {
 
       match /expenses/{id} {
         allow get, list: if isMember(sid);
-        allow create: if isValidId(id) && isMember(sid) && isValidExpense(incoming());
+        allow create: if isValidId(id) && isMember(sid) && isValidExpense(incoming())
+                      && (!('demo' in incoming()) || incoming().demo == false || isManager(sid));
         allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']) && isValidExpense(incoming())
-                      && incoming().createdAt == existing().createdAt;
+                      && incoming().createdAt == existing().createdAt
+                      && (!('demo' in incoming()) || incoming().demo == existing().get('demo', false) || isManager(sid));
         allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']);
       }
 
       match /cashMoves/{id} {
         allow get, list: if hasRole(sid, ['owner', 'manager', 'accountant']);
-        allow create: if isValidId(id) && isMember(sid) && isValidCashMove(incoming());
+        allow create: if isValidId(id) && isValidCashMove(incoming())
+                      && (!('demo' in incoming()) || incoming().demo == false || isManager(sid))
+                      && (
+                        (incoming().kind == 'opening' && isManager(sid))
+                        || (incoming().kind == 'manual' && hasRole(sid, ['owner', 'manager', 'accountant']))
+                        || (incoming().kind in ['sale', 'return'] && hasRole(sid, ['owner', 'manager', 'sales']))
+                        || (incoming().kind == 'purchase' && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'inventory']))
+                        || (incoming().kind == 'payment' && hasRole(sid, ['owner', 'manager', 'sales', 'inventory', 'accountant']))
+                        || (incoming().kind == 'expense' && isMember(sid))
+                      );
         allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']) && isValidCashMove(incoming())
-                      && incoming().createdAt == existing().createdAt;
+                      && incoming().createdAt == existing().createdAt
+                      && (!('demo' in incoming()) || incoming().demo == existing().get('demo', false) || isManager(sid));
         allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']);
       }
 
@@ -657,8 +762,11 @@ service cloud.firestore {
       match /aiSalesRules/{id} {
         allow get, list: if hasRole(sid, ['owner', 'manager', 'sales']);
         allow create: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidAiSalesRule(incoming());
-        allow update: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidAiSalesRule(incoming())
-                      && incoming().createdAt == existing().createdAt;
+        allow update: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'sales'])
+                      && (
+                        (isValidAiSalesRule(incoming()) && incoming().createdAt == existing().createdAt)
+                        || (incoming().diff(existing()).affectedKeys().hasOnly(['active']) && incoming().active is bool)
+                      );
         allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']);
       }
 

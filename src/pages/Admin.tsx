@@ -7,6 +7,7 @@ import { OperationType, handleFirestoreError } from '../lib/firestoreError'
 import { getStoreExpiry, useAuth } from '../lib/auth'
 import {
   DEFAULT_PAYMENT_METHODS,
+  MAX_PAYMENT_METHODS,
   addCalendarMonths,
   calcSubscriptionPeriod,
   getRequestPeriod,
@@ -16,10 +17,11 @@ import {
   sanitizePaymentMethods,
 } from '../lib/subscription'
 import { DEFAULT_PLANS, normalizePlan } from '../lib/perms'
+import { formatDisplayEmail } from '../lib/employeeId'
 import { formatDate, formatDateTime, formatMoney } from '../lib/format'
 import type { Complaint, PaymentMethodAccount, PlatformSettings, Plan, StoreDoc, SubRequest, UserProfile, WithId } from '../lib/types'
 import { Logo } from '../components/Layout'
-import { Badge, Confirm, Empty, Field, Modal, NumInput, Spinner, Stat, Table, Tabs, useToast } from '../components/ui'
+import { BackButton, Badge, Confirm, Empty, Field, Modal, NumInput, Spinner, Stat, Table, Tabs, useToast } from '../components/ui'
 
 type Tab = 'overview' | 'requests' | 'stores' | 'users' | 'plans' | 'complaints' | 'settings' | 'activity'
 
@@ -98,8 +100,13 @@ export default function Admin() {
       const b = writeBatch(db)
       const decidedAt = Date.now()
       if (ok) {
+        const officialPlan = plans.find((p) => p.id === r.planId)
+        if (!officialPlan || officialPlan.id === 'free') {
+          toast('معرّف الباقة في هذا الطلب غير صالح للتفعيل', false)
+          return
+        }
         const st = stores.find((s) => s.id === r.storeId)
-        const period = calcSubscriptionPeriod(st, r.planId, r.months, decidedAt)
+        const period = calcSubscriptionPeriod(st, officialPlan.id, r.months, decidedAt)
         b.update(doc(db, 'subRequests', r.id), {
           status: 'approved',
           decidedAt,
@@ -108,7 +115,7 @@ export default function Admin() {
           ...(adminNote ? { adminNote } : {}),
         })
         b.update(doc(db, 'stores', r.storeId), {
-          planId: r.planId,
+          planId: officialPlan.id,
           planStartsAt: period.startsAt,
           planExpiresAt: period.expiresAt,
           planExpires: period.expiresAt,
@@ -155,9 +162,10 @@ export default function Admin() {
 
   return (
     <div className="min-h-full">
-      <header className="flex items-center justify-between bg-navy-900 px-4 py-3 text-white lg:px-8">
+      <header className="flex flex-wrap items-center justify-between gap-3 bg-navy-900 px-4 py-3 text-white lg:px-8">
         <div className="flex items-center gap-4"><Logo light /><Badge tone="green">مدير المنصة</Badge></div>
         <div className="flex items-center gap-2">
+          <BackButton fallbackTo="/" showAlways className="!border-white/20 !bg-white/10 !text-white hover:!bg-white/20" />
           <Link to="/" className="btn-ghost !py-1.5"><Store size={16} /> متجري</Link>
           <button className="btn-ghost !py-1.5" onClick={logout}><LogOut size={16} /> خروج</button>
         </div>
@@ -183,18 +191,32 @@ export default function Admin() {
             {[...reqs].sort((a, b) => b.createdAt - a.createdAt).map((r) => {
               const period = getRequestPeriod(r)
               const expired = isRequestExpired(r, now)
+              const officialPlan = plans.find((p) => p.id === r.planId)
+              const expectedAmount = officialPlan ? officialPlan.price * r.months : null
+              const planMismatch = !officialPlan || officialPlan.id === 'free' || r.planName !== officialPlan.name || (expectedAmount !== null && r.amount < expectedAmount)
               return (
                 <tr key={r.id}>
                   <td className="px-4 py-3 font-bold">{r.storeName}<div className="text-xs font-normal text-slate-500">{r.ownerName}</div></td>
-                  <td className="px-4 py-3">{r.planName} · {r.months} شهر</td>
+                  <td className="px-4 py-3">
+                    <div>{officialPlan ? officialPlan.name : r.planId} · {r.months} شهر</div>
+                    {officialPlan && r.planName !== officialPlan.name && (
+                      <div className="text-xs font-semibold text-rose-600">النص المرسل: {r.planName}</div>
+                    )}
+                  </td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-700">{formatDate(period.startsAt)}</td>
                   <td className="whitespace-nowrap px-4 py-3 font-semibold text-navy-900">{formatDate(period.expiresAt)}</td>
-                  <td className="px-4 py-3">{formatMoney(r.amount, 'MRU')}</td>
+                  <td className="px-4 py-3">
+                    <div>{formatMoney(r.amount, 'MRU')}</div>
+                    {expectedAmount !== null && r.amount < expectedAmount && (
+                      <div className="text-xs font-semibold text-rose-600">المتوقع: {formatMoney(expectedAmount, 'MRU')}</div>
+                    )}
+                  </td>
                   <td className="px-4 py-3 font-bold text-navy-900"><span dir="ltr">{r.reference}</span>{r.note && <div className="text-xs font-normal text-slate-500">{r.note}</div>}</td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap items-center gap-1">
                       <Badge tone={r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}>{r.status === 'approved' ? 'مقبول' : r.status === 'rejected' ? 'مرفوض' : 'قيد المراجعة'}</Badge>
                       {expired && <Badge tone="red">منتهي</Badge>}
+                      {planMismatch && <Badge tone="red">تنبيه: تحقق من الباقة والمبلغ</Badge>}
                     </div>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-end">{r.status === 'pending' && <><button className="btn-brand !px-3 !py-1.5" onClick={() => decide(r, true)}>تحقق وفعّل</button> <button className="btn-ghost !px-3 !py-1.5" onClick={() => { setRejectReq(r); setRejectNote('') }}>رفض</button></>}</td>
@@ -259,7 +281,7 @@ export default function Admin() {
             {[...users].sort((a, b) => b.createdAt - a.createdAt).map((u) => (
               <tr key={u.id}>
                 <td className="px-4 py-3 font-bold">{u.name}</td>
-                <td className="px-4 py-3" dir="ltr">{u.email.replace('@tijarti.app', '')}</td>
+                <td className="px-4 py-3" dir="ltr">{formatDisplayEmail(u.email)}</td>
                 <td className="px-4 py-3">{stores.find((s) => s.id === u.storeId)?.name ?? '—'}</td>
                 <td className="px-4 py-3">{u.disabled ? <Badge tone="red">معطل</Badge> : <Badge tone="green">نشط</Badge>}</td>
                 <td className="px-4 py-3 text-end">
@@ -355,8 +377,13 @@ export default function Admin() {
                   </button>
                   <button
                     type="button"
-                    className="btn-brand !px-3 !py-1.5 text-xs"
-                    onClick={() =>
+                    disabled={methodsDraft.length >= MAX_PAYMENT_METHODS}
+                    className="btn-brand !px-3 !py-1.5 text-xs disabled:opacity-50"
+                    onClick={() => {
+                      if (methodsDraft.length >= MAX_PAYMENT_METHODS) {
+                        toast(`الحد الأقصى لوسائل الدفع هو ${MAX_PAYMENT_METHODS}`, false)
+                        return
+                      }
                       setMethodsDraft((prev) => [
                         ...prev,
                         {
@@ -368,7 +395,7 @@ export default function Admin() {
                           active: true,
                         },
                       ])
-                    }
+                    }}
                   >
                     <Plus size={14} /> إضافة رقم دفع
                   </button>

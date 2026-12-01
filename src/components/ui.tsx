@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
-import { X, CheckCircle2, AlertCircle, Search, Inbox, Lock } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { X, CheckCircle2, AlertCircle, Search, Inbox, Lock, ArrowRight } from 'lucide-react'
 
 // ───────── Toast ─────────
 interface Toast { id: number; text: string; ok: boolean }
@@ -164,3 +165,50 @@ export function Locked({ text, action }: { text: string; action?: ReactNode }) {
     </div>
   )
 }
+
+export function resolveBackTarget(historyIdx: unknown, pathname: string, fallbackTo = '/'): {
+  show: boolean
+  useHistoryBack: boolean
+  fallbackTo: string
+} {
+  const idx = typeof historyIdx === 'number' && Number.isFinite(historyIdx) ? historyIdx : 0
+  const useHistoryBack = idx > 0
+  return {
+    show: useHistoryBack || pathname !== fallbackTo,
+    useHistoryBack,
+    fallbackTo,
+  }
+}
+
+export function BackButton({
+  fallbackTo = '/',
+  showAlways = false,
+  label = 'رجوع',
+  className = '',
+}: {
+  fallbackTo?: string
+  showAlways?: boolean
+  label?: string
+  className?: string
+}) {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const historyIdx =
+    typeof window !== 'undefined' ? (window.history.state as { idx?: unknown } | null)?.idx : 0
+  const target = resolveBackTarget(historyIdx, pathname, fallbackTo)
+
+  if (!showAlways && !target.show) return null
+
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={() => (target.useHistoryBack ? navigate(-1) : navigate(target.fallbackTo))}
+      className={`btn-ghost !px-3 !py-1.5 print:hidden ${className}`.trim()}
+    >
+      <ArrowRight size={16} />
+      <span>{label}</span>
+    </button>
+  )
+}
+

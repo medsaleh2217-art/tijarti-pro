@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { authError, useAuth } from '../lib/auth'
-import { db } from '../lib/firebase'
+import { auth, db } from '../lib/firebase'
 import { audit, scol, sdoc, useCol } from '../lib/db'
 import { OperationType, handleFirestoreError } from '../lib/firestoreError'
 import { createSale } from '../lib/ops'
@@ -398,10 +398,16 @@ export default function AiSales() {
     pendingDraft?: AiSaleDraft
   }): Promise<ParsedAiSaleResponse> {
     if (!store) throw new Error('المتجر غير محدد')
+    const idToken = await auth.currentUser?.getIdToken()
+    if (!idToken) throw new Error('يرجى إعادة تسجيل الدخول لاستخدام المساعد الذكي.')
     const res = await fetch('/api/ai/parse-sale', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
       body: JSON.stringify({
+        storeId: store.id,
         transcript: payload.transcript,
         currency: store.currency,
         triggerPrefix: currentSettings.triggerPrefix,
@@ -449,7 +455,6 @@ export default function AiSales() {
         customers: customers.map((c) => ({
           id: c.id,
           name: c.name,
-          phone: c.phone,
         })),
       }),
     })
@@ -650,19 +655,28 @@ export default function AiSales() {
   }
 
   async function transcribeAndExecuteBlob(blob: Blob) {
-    if (blob.size === 0) return
+    if (blob.size === 0 || !store) return
     setProcessing(true)
     setErrorMsg('')
     setRetryWait(0)
     lastFailedBlobRef.current = null
     lastFailedTextRef.current = ''
     try {
+      if (blob.size > 2.9 * 1024 * 1024) {
+        throw new Error('حجم التسجيل الصوتي كبير جداً (الحد الأقصى 4MB). سجّل جملة أقصر.')
+      }
+      const idToken = await auth.currentUser?.getIdToken()
+      if (!idToken) throw new Error('يرجى إعادة تسجيل الدخول لاستخدام المساعد الذكي.')
       const audioBase64 = await blobToBase64(blob)
       const mimeType = (blob.type || 'audio/webm').split(';')[0]
       const trRes = await fetch('/api/ai/transcribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
+          storeId: store.id,
           audioBase64,
           mimeType,
           productNames: products.slice(0, 50).map((p) => p.name),
@@ -938,7 +952,7 @@ export default function AiSales() {
   async function toggleRuleActive(r: WithId<AiSalesRule>) {
     if (!store) return
     try {
-      await updateDoc(sdoc(store.id, 'aiSalesRules', r.id), { ...r, active: !r.active })
+      await updateDoc(sdoc(store.id, 'aiSalesRules', r.id), { active: !r.active })
     } catch (err) {
       toast(authError(err), false)
     }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { addDoc, deleteDoc, setDoc } from 'firebase/firestore'
 import { Plus, Pencil, Trash2, ImageIcon, AlertTriangle } from 'lucide-react'
-import { useAuth } from '../lib/auth'
+import { authError, useAuth } from '../lib/auth'
 import { audit, imageToDataUrl, scol, sdoc, useCol } from '../lib/db'
 import { OperationType, handleFirestoreError } from '../lib/firestoreError'
 import { effectiveMinStock, isProductLowStock } from '../lib/alerts'
@@ -19,7 +19,9 @@ export default function Products() {
   const { store, role, plan, can, user, member } = useAuth()
   const toast = useToast()
   const [searchParams] = useSearchParams()
-  const { data, loading } = useCol<Product>('products')
+  const [fetchLimit, setFetchLimit] = useState<number | undefined>(100)
+  const [visibleCount, setVisibleCount] = useState(40)
+  const { data, loading } = useCol<Product>('products', fetchLimit ? { orderField: 'createdAt', limitCount: fetchLimit } : true)
   const canWrite = !!role && WRITE_PRODUCTS.includes(role)
   const [q, setQ] = useState('')
   const [cat, setCat] = useState('')
@@ -37,6 +39,13 @@ export default function Products() {
     const s = searchParams.get('stock')
     if (s === 'low' || s === 'out' || s === 'ok' || s === 'alert') setStock(s)
   }, [searchParams])
+
+  // عند استخدام البحث أو التصفية نحمّل كامل الكتالوج لضمان شمولية النتائج
+  useEffect(() => {
+    if ((q.trim() || cat || stock || minP || maxP) && fetchLimit !== undefined && data.length >= fetchLimit) {
+      setFetchLimit(undefined)
+    }
+  }, [q, cat, stock, minP, maxP, fetchLimit, data.length])
 
   const cats = useMemo(() => [...new Set(data.map((p) => p.category).filter(Boolean))] as string[], [data])
   const alerts = stockAlerts(data)
@@ -84,7 +93,7 @@ export default function Products() {
       if ((err as { code?: string })?.code === 'permission-denied') {
         try { handleFirestoreError(err, edit.id ? OperationType.UPDATE : OperationType.CREATE, `stores/${store.id}/products${edit.id ? '/' + edit.id : ''}`) } catch { /* logged */ }
       }
-      toast((err as Error).message, false)
+      toast(authError(err), false)
     } finally { setBusy(false) }
   }
 
@@ -98,7 +107,7 @@ export default function Products() {
       if ((err as { code?: string })?.code === 'permission-denied') {
         try { handleFirestoreError(err, OperationType.DELETE, `stores/${store.id}/products/${del.id}`) } catch { /* logged */ }
       }
-      toast((err as Error).message, false)
+      toast(authError(err), false)
     }
     setDel(null)
   }
@@ -165,39 +174,55 @@ export default function Products() {
       </div>
 
       {rows.length === 0 ? <div className="card"><Empty text={data.length ? 'لا نتائج مطابقة' : 'لم تضف أي منتج بعد'} /></div> : (
-        <Table head={['المنتج', 'التصنيف', 'سعر الشراء', 'سعر البيع', 'الكمية', 'الحالة', '']}>
-          {rows.map((p) => {
-            const threshold = effectiveMinStock(p, store)
-            const st = p.qty <= 0 ? <Badge tone="red">نفد</Badge> : (threshold > 0 && p.qty <= threshold) ? <Badge tone="amber">منخفض</Badge> : <Badge tone="green">متوفر</Badge>
-            const exp = p.expiry && new Date(p.expiry).getTime() < Date.now()
-            return (
-              <tr key={p.id}>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-3">
-                    {p.image ? <img src={p.image} alt="" className="h-10 w-10 rounded-lg object-cover" /> : <div className="grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-400"><ImageIcon size={18} /></div>}
-                    <div>
-                      <div className="font-bold text-navy-900">{p.name} {p.demo && <Badge>تجريبي</Badge>}</div>
-                      <div className="text-xs text-slate-500" dir="ltr">{[p.sku, p.barcode].filter(Boolean).join(' · ')}</div>
+        <>
+          <Table head={['المنتج', 'التصنيف', 'سعر الشراء', 'سعر البيع', 'الكمية', 'الحالة', '']}>
+            {rows.slice(0, visibleCount).map((p) => {
+              const threshold = effectiveMinStock(p, store)
+              const st = p.qty <= 0 ? <Badge tone="red">نفد</Badge> : (threshold > 0 && p.qty <= threshold) ? <Badge tone="amber">منخفض</Badge> : <Badge tone="green">متوفر</Badge>
+              const exp = p.expiry && new Date(p.expiry).getTime() < Date.now()
+              return (
+                <tr key={p.id}>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      {p.image ? <img src={p.image} alt="" loading="lazy" className="h-10 w-10 rounded-lg object-cover" /> : <div className="grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-400"><ImageIcon size={18} /></div>}
+                      <div>
+                        <div className="font-bold text-navy-900">{p.name} {p.demo && <Badge>تجريبي</Badge>}</div>
+                        <div className="text-xs text-slate-500" dir="ltr">{[p.sku, p.barcode].filter(Boolean).join(' · ')}</div>
+                      </div>
                     </div>
-                  </div>
-                </td>
-                <td className="px-4 py-3">{p.category || '—'}</td>
-                <td className="px-4 py-3">{formatNum(p.buy)}</td>
-                <td className="px-4 py-3 font-bold">{formatNum(p.sell)}</td>
-                <td className="px-4 py-3">{formatNum(p.qty)} {p.unit}</td>
-                <td className="px-4 py-3">{st} {exp && <Badge tone="red">منتهي</Badge>}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-end">
-                  {canWrite && (
-                    <>
-                      <button aria-label="تعديل" className="p-1.5 text-slate-500 hover:text-navy-900" onClick={() => setEdit({ id: p.id, f: { ...blank(), ...p } })}><Pencil size={17} /></button>
-                      <button aria-label="حذف" className="p-1.5 text-slate-500 hover:text-rose-600" onClick={() => setDel(p)}><Trash2 size={17} /></button>
-                    </>
-                  )}
-                </td>
-              </tr>
-            )
-          })}
-        </Table>
+                  </td>
+                  <td className="px-4 py-3">{p.category || '—'}</td>
+                  <td className="px-4 py-3">{formatNum(p.buy)}</td>
+                  <td className="px-4 py-3 font-bold">{formatNum(p.sell)}</td>
+                  <td className="px-4 py-3">{formatNum(p.qty)} {p.unit}</td>
+                  <td className="px-4 py-3">{st} {exp && <Badge tone="red">منتهي</Badge>}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-end">
+                    {canWrite && (
+                      <>
+                        <button aria-label="تعديل" className="p-1.5 text-slate-500 hover:text-navy-900" onClick={() => setEdit({ id: p.id, f: { ...blank(), ...p } })}><Pencil size={17} /></button>
+                        <button aria-label="حذف" className="p-1.5 text-slate-500 hover:text-rose-600" onClick={() => setDel(p)}><Trash2 size={17} /></button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
+          </Table>
+          {(rows.length > visibleCount || (fetchLimit !== undefined && data.length >= fetchLimit)) && (
+            <div className="mt-4 flex justify-center gap-2">
+              {rows.length > visibleCount && (
+                <button type="button" className="btn-ghost" onClick={() => setVisibleCount((n) => n + 40)}>
+                  عرض المزيد ({rows.length - visibleCount} متبقٍ)
+                </button>
+              )}
+              {fetchLimit !== undefined && data.length >= fetchLimit && (
+                <button type="button" className="btn-ghost" onClick={() => { setFetchLimit((n) => (n ?? 100) + 100); setVisibleCount((n) => n + 100) }}>
+                  تحميل المزيد من القائمة
+                </button>
+              )}
+            </div>
+          )}
+        </>
       )}
 
       {edit && (

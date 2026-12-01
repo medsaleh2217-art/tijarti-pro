@@ -16,6 +16,7 @@ import {
   isStorePlanExpired,
   isVerifiedPlatformAdmin,
 } from './subscription'
+import { FALLBACK_VIRTUAL_DOMAIN, isVirtualEmployeeEmail, resolveLoginEmail } from './employeeId'
 export { getStoreExpiry } from './subscription'
 
 interface AuthCtx {
@@ -205,8 +206,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user, loading,
     profile: profile ?? null, store: store ?? null, member: member ?? null,
     isAdmin, role, plan, plans, currency: store?.currency ?? 'MRU', blocked, can, firstPage,
-    // الموظفون يدخلون باسم المستخدم (يُحوَّل داخلياً إلى بريد)، والمالك بالبريد
-    login: async (email, password) => { await signInWithEmailAndPassword(auth, email.includes('@') ? email : `${email.toLowerCase()}@tijarti.app`, password) },
+    // الموظفون يدخلون بمعرف الموظف (username@رمز_المتجر أو الاسم السابق)، والمالك بالبريد
+    login: async (email, password) => { await signInWithEmailAndPassword(auth, resolveLoginEmail(email), password) },
     loginWithGoogle: async () => {
       const provider = new GoogleAuthProvider()
       await signInWithPopup(auth, provider)
@@ -216,12 +217,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!cur) throw new Error('يجب تسجيل الدخول أولاً')
       busyRef.current = true; setBusy(true)
       try {
-        await initStoreForUid(cur.uid, cur.email ?? `${cur.uid}@tijarti.app`, name, storeName)
+        await initStoreForUid(cur.uid, cur.email ?? `${cur.uid}@${FALLBACK_VIRTUAL_DOMAIN}`, name, storeName)
       } finally {
         busyRef.current = false; setBusy(false)
       }
     },
-    reset: async (email) => { await sendPasswordResetEmail(auth, email) },
+    reset: async (email) => {
+      const clean = email.trim()
+      if (isVirtualEmployeeEmail(clean)) {
+        throw new Error('حسابات الموظفين لا تملك بريداً إلكترونياً حقيقياً؛ تواصل مع مدير المحل لتعطيل الحساب أو إعادة إنشائه.')
+      }
+      await sendPasswordResetEmail(auth, clean)
+    },
     logout: async () => {
       flushSync(() => {
         setUser(null)

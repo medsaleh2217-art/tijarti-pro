@@ -1,15 +1,15 @@
 import { useState, type FormEvent } from 'react'
 import { createUserWithEmailAndPassword, signOut } from 'firebase/auth'
-import { deleteDoc, updateDoc, writeBatch } from 'firebase/firestore'
+import { updateDoc, writeBatch, doc } from 'firebase/firestore'
 import { db, secondaryAuth } from '../lib/firebase'
 import { Plus, Trash2, Power } from 'lucide-react'
 import { useAuth, authError } from '../lib/auth'
 import { audit, sdoc, useCol } from '../lib/db'
+import { buildEmployeeEmail, buildEmployeeLoginHandle, formatDisplayEmail, storeEmployeeTag } from '../lib/employeeId'
 import { ROLE_LABELS } from '../lib/perms'
 import type { Member, Role, WithId } from '../lib/types'
 import { PlanGate } from '../components/Guard'
 import { Badge, Confirm, Empty, Field, Modal, PageHead, Spinner, Table, useToast } from '../components/ui'
-import { doc } from 'firebase/firestore'
 
 const ASSIGNABLE: Role[] = ['manager', 'sales', 'inventory', 'accountant']
 const DESC: Record<Role, string> = {
@@ -41,7 +41,8 @@ export default function Employees() {
     setBusy(true)
     const sa = secondaryAuth()
     try {
-      const email = `${username}@tijarti.app`
+      const email = buildEmployeeEmail(username, store.id)
+      const loginHandle = buildEmployeeLoginHandle(username, store.id)
       const cred = await createUserWithEmailAndPassword(sa, email, f.password)
       const uid = cred.user.uid
       const now = Date.now()
@@ -50,10 +51,10 @@ export default function Employees() {
       b.set(sdoc(store.id, 'members', uid), { name: f.name.trim(), email, role: f.role, active: true, createdAt: now })
       await b.commit()
       audit(store.id, member?.name ?? user.uid, 'إضافة', 'موظف', `${f.name} • ${ROLE_LABELS[f.role]}`)
-      toast(`تم إنشاء حساب الموظف. اسم المستخدم: ${username}`)
+      toast(`تم إنشاء حساب الموظف. معرّف الدخول: ${loginHandle}`)
       setOpen(false); setF({ name: '', username: '', password: '', role: 'sales' })
     } catch (err) {
-      toast((err as { code?: string }).code === 'auth/email-already-in-use' ? 'اسم المستخدم مستخدم، اختر اسماً آخر' : authError(err), false)
+      toast((err as { code?: string }).code === 'auth/email-already-in-use' ? 'اسم المستخدم مستخدم داخل هذا المتجر، اختر اسماً آخر' : authError(err), false)
     } finally { await signOut(sa).catch(() => undefined); setBusy(false) }
   }
 
@@ -62,8 +63,10 @@ export default function Employees() {
   async function remove() {
     if (!del || !store || !user) return
     try {
-      await deleteDoc(sdoc(store.id, 'members', del.id))
-      await updateDoc(doc(db, 'users', del.id), { disabled: true })
+      const b = writeBatch(db)
+      b.delete(sdoc(store.id, 'members', del.id))
+      b.update(doc(db, 'users', del.id), { disabled: true })
+      await b.commit()
       audit(store.id, member?.name ?? user.uid, 'حذف', 'موظف', del.name); toast('تم حذف الموظف')
     } catch (e) { toast(authError(e), false) }
     setDel(null)
@@ -71,15 +74,15 @@ export default function Employees() {
 
   return (
     <PlanGate ok={plan.features.employees} text="إدارة الموظفين متاحة في الباقة الاحترافية وما فوق">
-      <PageHead title="الموظفون والصلاحيات" sub="كل موظف يرى فقط ما تسمح له صلاحيته، وتُطبَّق القيود في قاعدة البيانات نفسها">
+      <PageHead title="الموظفون والصلاحيات" sub={`رمز دخول موظفي متجرك: @${storeEmployeeTag(store.id)} — كل موظف يرى فقط ما تسمح له صلاحيته`}>
         <button className="btn-brand" onClick={() => setOpen(true)}><Plus size={18} /> موظف جديد</button>
       </PageHead>
       {data.length === 0 ? <div className="card"><Empty /></div> : (
-        <Table head={['الاسم', 'المستخدم', 'الصلاحية', 'الحالة', '']}>
+        <Table head={['الاسم', 'معرّف الدخول', 'الصلاحية', 'الحالة', '']}>
           {data.map((m) => (
             <tr key={m.id}>
               <td className="px-4 py-3 font-bold text-navy-900">{m.name}</td>
-              <td className="px-4 py-3" dir="ltr">{m.email.replace('@tijarti.app', '')}</td>
+              <td className="px-4 py-3 font-mono text-xs" dir="ltr">{formatDisplayEmail(m.email)}</td>
               <td className="px-4 py-3">
                 {m.role === 'owner' || m.id === user.uid ? <Badge tone="blue">{ROLE_LABELS[m.role]}</Badge> : (
                   <select className="input !w-auto !py-1.5" value={m.role} onChange={(e) => setRole(m, e.target.value as Role)}>{ASSIGNABLE.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select>
@@ -107,7 +110,7 @@ export default function Employees() {
         <Modal title="موظف جديد" onClose={() => setOpen(false)}>
           <form onSubmit={create} className="space-y-4">
             <Field label="اسم الموظف"><input className="input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-            <Field label="اسم المستخدم" hint="بالأحرف اللاتينية، يستخدمه الموظف لتسجيل الدخول"><input dir="ltr" className="input text-start" required value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
+            <Field label="اسم المستخدم" hint={`يدخل الموظف بصيغة: ${f.username.trim().toLowerCase() || 'ahmed'}@${storeEmployeeTag(store.id)}`}><input dir="ltr" className="input text-start" required value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
             <Field label="كلمة المرور"><input type="password" dir="ltr" className="input text-start" required minLength={6} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
             <Field label="الصلاحية"><select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>{ASSIGNABLE.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]} — {DESC[r]}</option>)}</select></Field>
             <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setOpen(false)}>إلغاء</button><button className="btn-brand" disabled={busy}>{busy ? 'جارٍ الإنشاء…' : 'إنشاء الحساب'}</button></div>

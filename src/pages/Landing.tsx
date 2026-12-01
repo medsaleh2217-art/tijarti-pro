@@ -5,6 +5,7 @@ import {
   Receipt, ShieldCheck, ShoppingCart, Users, Wallet,
 } from 'lucide-react'
 import { Logo } from '../components/Layout'
+import { PWAInstallButton } from '../components/PWAControls'
 import { DEFAULT_PLANS, formatProductLimit } from '../lib/perms'
 import { formatMoney } from '../lib/format'
 
@@ -103,7 +104,8 @@ export default function Landing() {
             <Link to="/login" className="whitespace-nowrap shrink-0 transition hover:text-navy-900 hover:underline underline-offset-4">تسجيل الدخول</Link>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton compact />
             <Link to="/login" className="whitespace-nowrap shrink-0 text-sm font-bold text-navy-900 md:hidden">دخول</Link>
             <Link to="/register" className="btn-brand whitespace-nowrap shrink-0 !py-2">
               ابدأ مجاناً

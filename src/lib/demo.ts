@@ -7,8 +7,9 @@ import type { CashMove, Expense, Party, Product, Sale } from './types'
 const DEMO_COLS = ['sales', 'cashMoves', 'expenses', 'customers', 'suppliers', 'products']
 
 // بيانات تجريبية مُعلَّمة demo:true — تُحذف بضغطة واحدة دون المساس بالبيانات الحقيقية
-export async function loadDemo(sid: string, by: string) {
+export async function loadDemo(sid: string, by: string, opts?: { includeSuppliers?: boolean }) {
   const actor = (by || 'user').trim().slice(0, 120) || 'user'
+  const includeSuppliers = opts?.includeSuppliers !== false
   const now = Date.now()
   const prods: [string, string, number, number, number, number, string][] = [
     ['أرز (كيس 25 كغ)', 'مواد غذائية', 900, 1050, 40, 10, 'كيس'], ['سكر (كغ)', 'مواد غذائية', 45, 55, 120, 30, 'كغ'],
@@ -48,7 +49,9 @@ export async function loadDemo(sid: string, by: string) {
   const ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[] = []
   prods.forEach((p, i) => ops.push({ ref: doc(scol(sid, 'products'), ids[i]), data: { name: p[0], category: p[1], buy: p[2], sell: p[3], qty: qty[i], min: p[5], unit: p[6], demo: true, createdAt: now - i } satisfies Product }))
   names.forEach((n, i) => ops.push({ ref: doc(scol(sid, 'customers'), custIds[i]), data: { name: n, phone: `2222000${i}0`, debt: r2(custDebt[i]), demo: true, createdAt: now - i } satisfies Party }))
-  ;['مورد الجملة (تجريبي)', 'شركة التوزيع (تجريبي)'].forEach((n, i) => ops.push({ ref: doc(scol(sid, 'suppliers')), data: { name: n, debt: 0, demo: true, createdAt: now - i } satisfies Party }))
+  if (includeSuppliers) {
+    ;['مورد الجملة (تجريبي)', 'شركة التوزيع (تجريبي)'].forEach((n, i) => ops.push({ ref: doc(scol(sid, 'suppliers')), data: { name: n, debt: 0, demo: true, createdAt: now - i } satisfies Party }))
+  }
   sales.forEach(({ id, s }) => ops.push({ ref: doc(scol(sid, 'sales'), id), data: s as unknown as Record<string, unknown> }))
   cash.forEach(({ id, m }) => ops.push({ ref: doc(scol(sid, 'cashMoves'), id), data: m as unknown as Record<string, unknown> }))
   const exps: [string, number][] = [['الإيجار', 3000], ['الكهرباء', 450], ['النقل', 200]]

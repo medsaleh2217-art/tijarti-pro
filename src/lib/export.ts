@@ -1,11 +1,36 @@
+const FORMULA_PREFIX_RE = /^[=@\t\r]/
+const PLAIN_SIGNED_NUM_RE = /^[+-]\d+(?:[.,]\d+)?(?:\s*[A-Za-z]{2,5})?$/
+
+export function sanitizeSpreadsheetCell(value: string | number): string | number {
+  if (typeof value !== 'string') return value
+  if (!value) return value
+  const trimmedStart = value.replace(/^[\s\u200e\u200f]+/, '')
+  if (FORMULA_PREFIX_RE.test(value) || FORMULA_PREFIX_RE.test(trimmedStart)) {
+    return `'${value}`
+  }
+  if (/^[+-]/.test(trimmedStart) && !PLAIN_SIGNED_NUM_RE.test(trimmedStart)) {
+    return `'${value}`
+  }
+  return value
+}
+
+export function sanitizeExportFilename(name: string, fallback = 'export'): string {
+  const cleaned = name
+    .replace(/[/\\:*?"<>|\x00-\x1f]/g, '-')
+    .replace(/^[.\s-]+|[.\s-]+$/g, '')
+    .slice(0, 100)
+  return cleaned || fallback
+}
+
 export async function exportXlsx(filename: string, rows: (string | number)[][]) {
   const XLSX = await import('xlsx')
-  const ws = XLSX.utils.aoa_to_sheet(rows)
-  ws['!cols'] = rows[0]?.map(() => ({ wch: 20 }))
+  const safeRows = rows.map((row) => row.map((cell) => sanitizeSpreadsheetCell(cell)))
+  const ws = XLSX.utils.aoa_to_sheet(safeRows)
+  ws['!cols'] = safeRows[0]?.map(() => ({ wch: 20 }))
   const wb = XLSX.utils.book_new()
   wb.Workbook = { Views: [{ RTL: true }] }
   XLSX.utils.book_append_sheet(wb, ws, 'تقرير')
-  XLSX.writeFile(wb, `${filename}.xlsx`)
+  XLSX.writeFile(wb, `${sanitizeExportFilename(filename, 'report')}.xlsx`)
 }
 
 const COLOR_PROPS = [
@@ -170,14 +195,14 @@ export async function downloadPdf(elementId: string, filename: string) {
     pdf.addImage(img, 'JPEG', 0, pos, w, imgH)
     left -= h
   }
-  pdf.save(`${filename}.pdf`)
+  pdf.save(`${sanitizeExportFilename(filename, 'document')}.pdf`)
 }
 
 export function downloadJson(filename: string, data: unknown) {
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = filename
+  a.download = sanitizeExportFilename(filename, 'backup.json')
   a.click()
   URL.revokeObjectURL(a.href)
 }

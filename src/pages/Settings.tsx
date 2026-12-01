@@ -5,6 +5,7 @@ import { db } from '../lib/firebase'
 import { authError, useAuth } from '../lib/auth'
 import { audit, imageToDataUrl, sdoc, useCol } from '../lib/db'
 import { OperationType, handleFirestoreError } from '../lib/firestoreError'
+import { BACKUP_COLS, parseAndValidateBackup } from '../lib/backup'
 import { clearDemo, hasDemo, loadDemo } from '../lib/demo'
 import { downloadJson } from '../lib/export'
 import { CURRENCIES } from '../lib/perms'
@@ -13,8 +14,6 @@ import { ymd } from '../lib/calc'
 import { DEFAULT_SUB_ALERT_DAYS } from '../lib/alerts'
 import type { Complaint } from '../lib/types'
 import { Confirm, Field, NumInput, PageHead, useToast } from '../components/ui'
-
-const BACKUP_COLS = ['products', 'customers', 'suppliers', 'sales', 'purchases', 'payments', 'returns', 'expenses', 'cashMoves']
 
 interface AuditRow { who: string; action: string; entity: string; detail: string; createdAt: number }
 
@@ -83,35 +82,41 @@ export default function Settings() {
       for (const c of BACKUP_COLS) out[c] = (await getDocs(collection(db, 'stores', sid, c))).docs.map((d) => ({ id: d.id, ...d.data() }))
       downloadJson(`tijarti-backup-${store!.name}-${ymd(Date.now())}.json`, { app: 'tijarti-pro', version: 1, store: { name: store!.name, counters: store!.counters }, collections: out })
       audit(sid, who, 'نسخ احتياطي', 'بيانات', 'تنزيل نسخة'); toast('تم تنزيل النسخة الاحتياطية')
-    } catch (err) { toast((err as Error).message, false) } finally { setBusy('') }
+    } catch (err) { toast(authError(err), false) } finally { setBusy('') }
   }
 
   async function restore() {
     if (!sid || !file) return
     setBusy('restore')
     try {
-      const j = JSON.parse(await file.text())
-      if (j.app !== 'tijarti-pro' || !j.collections) throw new Error('ملف النسخة الاحتياطية غير صالح')
-      const ops: { col: string; id: string; data: Record<string, unknown> }[] = []
-      for (const c of BACKUP_COLS) for (const row of (j.collections[c] ?? []) as { id: string }[]) { const { id, ...data } = row; ops.push({ col: c, id, data }) }
+      const existingProductIds =
+        plan.maxProducts >= 0
+          ? (await getDocs(collection(db, 'stores', sid, 'products'))).docs.map((d) => d.id)
+          : []
+      const ops = parseAndValidateBackup(await file.text(), {
+        maxProducts: plan.maxProducts,
+        existingProductIds,
+      })
       for (let i = 0; i < ops.length; i += 5) {
         const b = writeBatch(db)
         ops.slice(i, i + 5).forEach((o) => b.set(sdoc(sid, o.col, o.id), o.data))
         await b.commit()
       }
-      if (j.store?.counters) await updateDoc(fdoc(db, 'stores', sid), { counters: j.store.counters })
       audit(sid, who, 'استعادة', 'بيانات', `${ops.length} سجل`); toast(`تمت استعادة ${ops.length} سجل`)
       setFile(null)
-    } catch (err) { toast((err as Error).message, false) } finally { setBusy('') }
+    } catch (err) { toast(authError(err), false) } finally { setBusy('') }
   }
 
   async function sendComplaint(e: FormEvent) {
     e.preventDefault()
     if (!sid || !user) return
+    const subject = cm.subject.trim().slice(0, 160)
+    const message = cm.message.trim().slice(0, 2000)
+    if (!subject || !message) return toast('يرجى كتابة الموضوع والرسالة', false)
     try {
-      await addDoc(collection(db, 'complaints'), { uid: user.uid, storeId: sid, storeName: store!.name, subject: cm.subject, message: cm.message, status: 'open', createdAt: Date.now() } satisfies Complaint)
+      await addDoc(collection(db, 'complaints'), { uid: user.uid, storeId: sid, storeName: store!.name, subject, message, status: 'open', createdAt: Date.now() } satisfies Complaint)
       toast('تم إرسال رسالتك للإدارة'); setCm({ subject: '', message: '' })
-    } catch (err) { toast((err as Error).message, false) }
+    } catch (err) { toast(authError(err), false) }
   }
 
   const manage = role === 'owner' || role === 'manager'
@@ -148,7 +153,7 @@ export default function Settings() {
                   e.target.value = ''
                   if (!x) return
                   try {
-                    const url = await imageToDataUrl(x, 240, 0.8)
+                    const url = await imageToDataUrl(x, 200, 0.75)
                     setF((cur) => ({ ...cur, logo: url }))
                   } catch (err) {
                     toast((err as Error).message, false)
@@ -218,7 +223,7 @@ export default function Settings() {
         </div>
       )}
 
-      {confirm === 'load' && <Confirm danger={false} text="تحميل بيانات تجريبية إلى متجرك؟" onNo={() => setConfirm(null)} onYes={async () => { setConfirm(null); setBusy('demo'); try { await loadDemo(store.id, who); setDemo(true); toast('تم تحميل البيانات التجريبية') } catch (e) { toast((e as Error).message, false) } finally { setBusy('') } }} />}
+      {confirm === 'load' && <Confirm danger={false} text="تحميل بيانات تجريبية إلى متجرك؟" onNo={() => setConfirm(null)} onYes={async () => { setConfirm(null); setBusy('demo'); try { await loadDemo(store.id, who, { includeSuppliers: plan.features.suppliers }); setDemo(true); toast('تم تحميل البيانات التجريبية') } catch (e) { toast((e as Error).message, false) } finally { setBusy('') } }} />}
       {confirm === 'clear' && <Confirm text="حذف كل البيانات التجريبية فقط؟" onNo={() => setConfirm(null)} onYes={async () => { setConfirm(null); setBusy('demo'); try { await clearDemo(store.id); setDemo(false); toast('تم حذف البيانات التجريبية') } catch (e) { toast((e as Error).message, false) } finally { setBusy('') } }} />}
       {confirm === 'restore' && <Confirm danger={false} text="استعادة البيانات من الملف المحدد؟" onNo={() => setConfirm(null)} onYes={() => { setConfirm(null); restore() }} />}
     </div>

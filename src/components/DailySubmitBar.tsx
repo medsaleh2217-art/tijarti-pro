@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, ClipboardCheck, Send } from 'lucide-react'
 import { authError, useAuth } from '../lib/auth'
+import { DAY, startOfDay, ymd } from '../lib/calc'
 import { audit, useCol } from '../lib/db'
 import { buildDailyReportData, submitDailyReport } from '../lib/dailyReport'
 import { formatMoney } from '../lib/format'
@@ -11,9 +12,17 @@ import { useToast } from './ui'
 export default function DailySubmitBar() {
   const { store, user, member, role } = useAuth()
   const toast = useToast()
-  const { data: sales } = useCol<Sale>('sales')
-  const { data: expenses } = useCol<Expense>('expenses')
-  const { data: products } = useCol<Product>('products')
+  const { todayStart, twoDaysStartMs, twoDaysStartDate } = useMemo(() => {
+    const today = startOfDay(Date.now())
+    return {
+      todayStart: today,
+      twoDaysStartMs: startOfDay(today - DAY),
+      twoDaysStartDate: ymd(today - DAY),
+    }
+  }, [])
+  const { data: sales } = useCol<Sale>('sales', { sinceMs: twoDaysStartMs })
+  const { data: expenses } = useCol<Expense>('expenses', { sinceDate: twoDaysStartDate, dateField: 'date' })
+  const { data: products } = useCol<Product>('products', { sinceMs: todayStart })
   const [busy, setBusy] = useState(false)
   const [sentAt, setSentAt] = useState<number | null>(null)
 

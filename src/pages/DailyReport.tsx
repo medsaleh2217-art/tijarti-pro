@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, PackagePlus, Receipt, Send, ShoppingCart } from 'lucide-react'
 import { authError, useAuth } from '../lib/auth'
+import { DAY, startOfDay, ymd } from '../lib/calc'
 import { audit, useCol } from '../lib/db'
 import { buildDailyReportData, submitDailyReport } from '../lib/dailyReport'
 import { formatDateTime, formatMoney, formatNum } from '../lib/format'
@@ -12,10 +13,18 @@ import { Badge, Empty, Field, PageHead, Spinner, Stat, Table, useToast } from '.
 export default function DailyReport() {
   const { store, user, member, role, can } = useAuth()
   const toast = useToast()
-  const { data: sales, loading } = useCol<Sale>('sales')
-  const { data: expenses } = useCol<Expense>('expenses')
-  const { data: products } = useCol<Product>('products')
-  const { data: reports } = useCol<DailyReportDoc>('dailyReports')
+  const { todayStart, twoDaysStartMs, twoDaysStartDate } = useMemo(() => {
+    const today = startOfDay(Date.now())
+    return {
+      todayStart: today,
+      twoDaysStartMs: startOfDay(today - DAY),
+      twoDaysStartDate: ymd(today - DAY),
+    }
+  }, [])
+  const { data: sales, loading } = useCol<Sale>('sales', { sinceMs: twoDaysStartMs })
+  const { data: expenses } = useCol<Expense>('expenses', { sinceDate: twoDaysStartDate, dateField: 'date' })
+  const { data: products } = useCol<Product>('products', { sinceMs: todayStart })
+  const { data: reports } = useCol<DailyReportDoc>('dailyReports', { orderField: 'createdAt', limitCount: 30 })
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [sentId, setSentId] = useState<string | null>(null)

@@ -26,7 +26,7 @@ export const PAGE_ROLES: Record<PageKey, Role[]> = {
   settings: ['owner', 'manager'],
 }
 
-export const WRITE_PRODUCTS: Role[] = ['owner', 'manager', 'inventory', 'sales', 'accountant']
+export const WRITE_PRODUCTS: Role[] = ['owner', 'manager', 'inventory']
 export const WRITE_PURCHASES: Role[] = ['owner', 'manager', 'inventory']
 
 export const DEFAULT_PLANS: Plan[] = [

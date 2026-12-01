@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { Logo } from '../components/Layout'
 import { authError, useAuth } from '../lib/auth'
-import { useToast } from '../components/ui'
+import { PWAInstallButton } from '../components/PWAControls'
+import { BackButton, useToast } from '../components/ui'
 
 type Mode = 'login' | 'register' | 'forgot'
 
@@ -69,17 +70,26 @@ export default function Auth({ mode }: { mode: Mode }) {
 
       <div className="grid place-items-center p-6">
         <form className="w-full max-w-sm space-y-4" onSubmit={submit}>
-          <div className="flex items-center justify-between lg:hidden">
+          <div className="flex items-center justify-between gap-2 lg:hidden">
             <Link to="/"><Logo /></Link>
-            <Link to="/" className="text-xs font-bold text-navy-700">عن النظام</Link>
+            <div className="flex items-center gap-2">
+              <PWAInstallButton compact />
+              <BackButton fallbackTo={mode === 'forgot' ? '/login' : '/'} showAlways />
+            </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-extrabold text-navy-900">{title}</h1>
-            <p className="mt-1 text-xs text-slate-500">
-              {mode === 'login' && 'أدخل بحساب Google أو بالبريد الإلكتروني / اسم المستخدم للموظفين.'}
-              {mode === 'register' && 'أنشئ مساحة عمل مجانية لمتجرك في خطوة واحدة.'}
-              {mode === 'forgot' && 'أدخل بريدك الإلكتروني لإرسال رابط تعيين كلمة مرور جديدة.'}
-            </p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h1 className="text-2xl font-extrabold text-navy-900">{title}</h1>
+              <p className="mt-1 text-xs text-slate-500">
+                {mode === 'login' && 'أدخل بحساب Google أو بالبريد الإلكتروني / معرّف الموظف (username@رمز_المتجر).'}
+                {mode === 'register' && 'أنشئ مساحة عمل مجانية لمتجرك في خطوة واحدة.'}
+                {mode === 'forgot' && 'أدخل بريدك الإلكتروني الحقيقي لإرسال رابط تعيين كلمة مرور جديدة (الموظفون يراجعون مدير المتجر).'}
+              </p>
+            </div>
+            <div className="hidden shrink-0 items-center gap-2 lg:flex">
+              <PWAInstallButton compact />
+              <BackButton fallbackTo={mode === 'forgot' ? '/login' : '/'} showAlways />
+            </div>
           </div>
 
           {mode !== 'forgot' && (
@@ -103,12 +113,12 @@ export default function Auth({ mode }: { mode: Mode }) {
             </>
           )}
           <div>
-            <label className="label">{mode === 'login' ? 'البريد الإلكتروني أو اسم المستخدم' : 'البريد الإلكتروني'}</label>
+            <label className="label">{mode === 'login' ? 'البريد الإلكتروني أو معرّف الموظف' : 'البريد الإلكتروني'}</label>
             <input
               type={mode === 'login' ? 'text' : 'email'}
               required
               dir="ltr"
-              placeholder={mode === 'login' ? 'owner@mail.com أو ahmed' : 'owner@mail.com'}
+              placeholder={mode === 'login' ? 'owner@mail.com أو ahmed@k4m9x2' : 'owner@mail.com'}
               className="input text-start"
               autoComplete="username"
               value={f.email}

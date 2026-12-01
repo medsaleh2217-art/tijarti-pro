@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { updateDoc, doc } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { authError, useAuth } from '../lib/auth'
+import { formatDisplayEmail } from '../lib/employeeId'
 import { ROLE_LABELS } from '../lib/perms'
 import { Field, PageHead, useToast } from '../components/ui'
 
@@ -35,7 +36,7 @@ export default function Profile() {
       <PageHead title="ملفي الشخصي" sub={`${store?.name ?? ''} · ${member ? ROLE_LABELS[member.role] : ''}`} />
       <form onSubmit={saveName} className="card space-y-4 p-5">
         <Field label="الاسم"><input className="input" required value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <Field label="الحساب"><input className="input bg-slate-50" dir="ltr" readOnly value={profile.email.replace('@tijarti.app', '')} /></Field>
+        <Field label="الحساب"><input className="input bg-slate-50" dir="ltr" readOnly value={formatDisplayEmail(profile.email)} /></Field>
         <button className="btn-brand">حفظ</button>
       </form>
       <form onSubmit={savePass} className="card space-y-4 p-5">
