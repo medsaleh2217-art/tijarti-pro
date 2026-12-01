@@ -1,0 +1,392 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile linking Firebase Auth UID to a store",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "disabled": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["name", "email", "storeId", "createdAt"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Platform super-admin marker document keyed by UID",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "maxLength": 40 }
+      }
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "Subscription tier configuration",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "price": { "type": "number" },
+        "maxProducts": { "type": "number" },
+        "description": { "type": "string", "maxLength": 500 },
+        "features": { "type": "object", "description": "Plan capabilities including suppliers, employees, fullReports, backup, advancedInvoices, aiSales" }
+      },
+      "required": ["name", "price", "maxProducts", "features"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Platform payment numbers, payment instructions, and support info",
+      "type": "object",
+      "properties": {
+        "paymentMethods": {
+          "type": "array",
+          "description": "Admin-managed payment provider accounts (provider, number, optional accountName/note, active)"
+        },
+        "paymentInfo": { "type": "string", "maxLength": 4000 },
+        "supportPhone": { "type": "string", "maxLength": 40 },
+        "supportEmail": { "type": "string", "maxLength": 180 }
+      }
+    },
+    "SubRequest": {
+      "title": "SubRequest",
+      "description": "Manual subscription upgrade request submitted by store owner",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "storeName": { "type": "string", "maxLength": 120 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "planId": { "type": "string", "maxLength": 64 },
+        "planName": { "type": "string", "maxLength": 80 },
+        "months": { "type": "number" },
+        "amount": { "type": "number" },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 400 },
+        "startsAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "number" },
+        "decidedAt": { "type": "number" }
+      },
+      "required": ["uid", "storeId", "storeName", "ownerName", "planId", "planName", "months", "amount", "reference", "status", "createdAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Store support ticket or complaint",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "storeName": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "reply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["uid", "storeId", "storeName", "subject", "message", "status", "createdAt"]
+    },
+    "StoreDoc": {
+      "title": "StoreDoc",
+      "description": "Merchant store tenant record",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "planId": { "type": "string", "maxLength": 64 },
+        "planStartsAt": { "type": "number" },
+        "planExpires": { "type": "number" },
+        "planExpiresAt": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 250 },
+        "logo": { "type": "string", "maxLength": 300000 },
+        "defaultMinStock": { "type": "number" },
+        "subAlertDays": { "type": "number" },
+        "aiSalesSettings": { "type": "object" },
+        "counters": { "type": "object" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["name", "ownerId", "planId", "status", "currency", "createdAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Store staff or owner membership with RBAC role",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 180 },
+        "role": { "type": "string", "enum": ["owner", "manager", "sales", "inventory", "accountant"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["name", "email", "role", "active"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory product item",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sku": { "type": "string", "maxLength": 80 },
+        "barcode": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "buy": { "type": "number" },
+        "sell": { "type": "number" },
+        "qty": { "type": "number" },
+        "min": { "type": "number" },
+        "expiry": { "type": "string", "maxLength": 30 },
+        "image": { "type": "string", "maxLength": 300000 },
+        "demo": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["name", "unit", "buy", "sell", "qty", "min", "createdAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "POS sale invoice",
+      "type": "object",
+      "properties": {
+        "number": { "type": "number" },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "paid": { "type": "number" },
+        "remaining": { "type": "number" },
+        "method": { "type": "string", "enum": ["cash", "credit", "partial"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerAddress": { "type": "string", "maxLength": 250 },
+        "by": { "type": "string", "maxLength": 120 },
+        "returnedTotal": { "type": "number" },
+        "returnedCost": { "type": "number" },
+        "debtCredited": { "type": "number" },
+        "demo": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["number", "items", "subtotal", "discount", "total", "paid", "remaining", "method", "createdAt", "by"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Supplier purchase invoice",
+      "type": "object",
+      "properties": {
+        "number": { "type": "number" },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "paid": { "type": "number" },
+        "remaining": { "type": "number" },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "supplierPhone": { "type": "string", "maxLength": 40 },
+        "supplierAddress": { "type": "string", "maxLength": 250 },
+        "by": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["number", "items", "total", "paid", "remaining", "supplierId", "supplierName", "createdAt", "by"]
+    },
+    "Party": {
+      "title": "Party",
+      "description": "Customer or supplier ledger record",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 250 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "products": { "type": "string", "maxLength": 300 },
+        "debt": { "type": "number" },
+        "demo": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["name", "debt", "createdAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Debt settlement or manual debt entry",
+      "type": "object",
+      "properties": {
+        "number": { "type": "number" },
+        "type": { "type": "string", "enum": ["payment", "debt"] },
+        "kind": { "type": "string", "enum": ["customer", "supplier"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "partyName": { "type": "string", "maxLength": 120 },
+        "partyPhone": { "type": "string", "maxLength": 40 },
+        "partyAddress": { "type": "string", "maxLength": 250 },
+        "amount": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "by": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["number", "type", "kind", "partyId", "partyName", "amount", "balanceAfter", "createdAt", "by"]
+    },
+    "ReturnDoc": {
+      "title": "ReturnDoc",
+      "description": "Sales return transaction",
+      "type": "object",
+      "properties": {
+        "saleId": { "type": "string", "maxLength": 128 },
+        "saleNumber": { "type": "number" },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "cost": { "type": "number" },
+        "debtReduction": { "type": "number" },
+        "cashRefund": { "type": "number" },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "by": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["saleId", "saleNumber", "items", "total", "cost", "debtReduction", "cashRefund", "createdAt", "by"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Store operating expense",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 300 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "receipt": { "type": "string", "maxLength": 300000 },
+        "demo": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["category", "amount", "date", "createdAt"]
+    },
+    "CashMove": {
+      "title": "CashMove",
+      "description": "Cash register inflow or outflow entry",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["in", "out"] },
+        "amount": { "type": "number" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "by": { "type": "string", "maxLength": 120 },
+        "demo": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["type", "amount", "reason", "kind", "createdAt", "by"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable store audit log entry",
+      "type": "object",
+      "properties": {
+        "who": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entity": { "type": "string", "maxLength": 80 },
+        "detail": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["who", "action", "entity", "detail", "createdAt"]
+    },
+    "DailyReport": {
+      "title": "DailyReport",
+      "description": "Submitted daily worker report snapshot with today vs yesterday profit comparison",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 120 },
+        "submittedByRole": { "type": "string", "enum": ["owner", "manager", "sales", "inventory", "accountant"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "summary": { "type": "object" },
+        "newProducts": { "type": "array" },
+        "newExpenses": { "type": "array" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["date", "submittedByUid", "submittedByName", "submittedByRole", "summary", "newProducts", "newExpenses", "createdAt"]
+    },
+    "StoreNotification": {
+      "title": "StoreNotification",
+      "description": "Manager notifications for daily reports, minimum stock thresholds, and subscription status",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["daily_report", "low_stock", "subscription"] },
+        "greeting": { "type": "string", "maxLength": 60 },
+        "message": { "type": "string", "maxLength": 160 },
+        "detail": { "type": "string", "maxLength": 400 },
+        "reportId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "targetPath": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "byName": { "type": "string", "maxLength": 120 },
+        "byUid": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["greeting", "message", "detail", "date", "byName", "byUid", "read", "createdAt"]
+    },
+    "AiSalesRule": {
+      "title": "AiSalesRule",
+      "description": "Saved Arabic trigger phrases and preset sale automation rules",
+      "type": "object",
+      "properties": {
+        "phrase": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "mode": { "type": "string", "enum": ["smart_parse", "preset_sale"] },
+        "active": { "type": "boolean" },
+        "defaultProductId": { "type": "string", "maxLength": 128 },
+        "defaultProductName": { "type": "string", "maxLength": 160 },
+        "defaultQty": { "type": "number" },
+        "defaultPrice": { "type": "number" },
+        "defaultCustomerName": { "type": "string", "maxLength": 120 },
+        "defaultMethod": { "type": "string", "enum": ["cash", "credit", "partial"] },
+        "by": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["phrase", "label", "mode", "active", "by", "createdAt"]
+    },
+    "AiSalesLog": {
+      "title": "AiSalesLog",
+      "description": "Audit trail of AI-parsed and automatically executed sales",
+      "type": "object",
+      "properties": {
+        "transcript": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "matchedRulePhrase": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "enum": ["executed", "preview", "failed"] },
+        "summary": { "type": "string", "maxLength": 300 },
+        "saleId": { "type": "string", "maxLength": 128 },
+        "saleNumber": { "type": "number" },
+        "total": { "type": "number" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "error": { "type": "string", "maxLength": 300 },
+        "by": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["transcript", "status", "summary", "by", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/Admin" }, "description": "Super admin markers" },
+    "/plans/{planId}": { "schema": { "$ref": "#/entities/Plan" }, "description": "Subscription plans" },
+    "/settings/{settingId}": { "schema": { "$ref": "#/entities/PlatformSettings" }, "description": "Platform-wide settings" },
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles" },
+    "/subRequests/{reqId}": { "schema": { "$ref": "#/entities/SubRequest" }, "description": "Subscription upgrade requests" },
+    "/complaints/{complaintId}": { "schema": { "$ref": "#/entities/Complaint" }, "description": "Merchant complaints" },
+    "/stores/{sid}": { "schema": { "$ref": "#/entities/StoreDoc" }, "description": "Merchant stores" },
+    "/stores/{sid}/members/{uid}": { "schema": { "$ref": "#/entities/Member" }, "description": "Store members and roles" },
+    "/stores/{sid}/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Store inventory products" },
+    "/stores/{sid}/sales/{saleId}": { "schema": { "$ref": "#/entities/Sale" }, "description": "Store sales invoices" },
+    "/stores/{sid}/purchases/{purchaseId}": { "schema": { "$ref": "#/entities/Purchase" }, "description": "Store purchase invoices" },
+    "/stores/{sid}/customers/{customerId}": { "schema": { "$ref": "#/entities/Party" }, "description": "Store customers" },
+    "/stores/{sid}/suppliers/{supplierId}": { "schema": { "$ref": "#/entities/Party" }, "description": "Store suppliers" },
+    "/stores/{sid}/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" }, "description": "Store debt payments" },
+    "/stores/{sid}/returns/{returnId}": { "schema": { "$ref": "#/entities/ReturnDoc" }, "description": "Store sales returns" },
+    "/stores/{sid}/expenses/{expenseId}": { "schema": { "$ref": "#/entities/Expense" }, "description": "Store expenses" },
+    "/stores/{sid}/cashMoves/{moveId}": { "schema": { "$ref": "#/entities/CashMove" }, "description": "Store cash register moves" },
+    "/stores/{sid}/audit/{auditId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable store audit log" },
+    "/stores/{sid}/dailyReports/{reportId}": { "schema": { "$ref": "#/entities/DailyReport" }, "description": "Submitted worker daily reports" },
+    "/stores/{sid}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/StoreNotification" }, "description": "Manager notifications for ready daily reports" },
+    "/stores/{sid}/aiSalesRules/{ruleId}": { "schema": { "$ref": "#/entities/AiSalesRule" }, "description": "Saved AI sales trigger phrases and presets" },
+    "/stores/{sid}/aiSalesLogs/{logId}": { "schema": { "$ref": "#/entities/AiSalesLog" }, "description": "AI sales execution logs" }
+  }
+}

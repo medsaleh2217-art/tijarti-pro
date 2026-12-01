@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Cairo", system-ui, sans-serif;
+  --color-navy-50: #eef3fb;
+  --color-navy-100: #d9e4f5;
+  --color-navy-500: #1d4380;
+  --color-navy-700: #12315f;
+  --color-navy-800: #0f2a52;
+  --color-navy-900: #0b2447;
+  --color-brand-50: #ecfdf3;
+  --color-brand-100: #d1fadf;
+  --color-brand-500: #16a34a;
+  --color-brand-600: #15803d;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: #f4f7fb;
+  color: #0f172a;
+  -webkit-font-smoothing: antialiased;
+}
+
+.card { @apply rounded-2xl border border-slate-200 bg-white shadow-sm; }
+.btn, .btn-primary, .btn-brand, .btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition active:scale-[.98] disabled:opacity-50; }
+.btn-primary { @apply bg-navy-900 text-white hover:bg-navy-700; }
+.btn-brand { @apply bg-brand-500 text-white hover:bg-brand-600; }
+.btn-ghost { @apply border border-slate-200 bg-white text-slate-700 hover:bg-slate-50; }
+.input { @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-navy-500 focus:ring-2 focus:ring-navy-100; }
+.label { @apply mb-1.5 block text-sm font-semibold text-slate-700; }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.page-enter { animation: fadeUp .25s ease-out; }

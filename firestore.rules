@@ -1,0 +1,673 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() { return request.auth != null; }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isValidId(id) { return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function isNum(v) { return v is int || v is float; }
+    function isOptStr(d, k, max) { return !(k in d) || d[k] == null || (d[k] is string && d[k].size() <= max); }
+    function isOptNum(d, k) { return !(k in d) || d[k] == null || isNum(d[k]); }
+    function isOptBool(d, k) { return !(k in d) || d[k] == null || d[k] is bool; }
+
+    function isAdmin() {
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email == 'medsaleh2217@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function memberPath(sid) {
+      return /databases/$(database)/documents/stores/$(sid)/members/$(request.auth.uid);
+    }
+    function memberDoc(sid) {
+      return get(memberPath(sid)).data;
+    }
+    function storeActive(sid) {
+      return get(/databases/$(database)/documents/stores/$(sid)).data.status == 'active';
+    }
+    function userNotDisabled() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) != true;
+    }
+    function hasMemberRoleFast(sid, roles) {
+      return isSignedIn()
+        && exists(memberPath(sid))
+        && memberDoc(sid).active == true
+        && memberDoc(sid).role in roles;
+    }
+    function isMemberBase(sid) {
+      return isSignedIn()
+        && exists(memberPath(sid))
+        && memberDoc(sid).active == true
+        && userNotDisabled();
+    }
+    function isMember(sid) {
+      return isMemberBase(sid) && storeActive(sid);
+    }
+    function hasRole(sid, roles) { return isMember(sid) && memberDoc(sid).role in roles; }
+    function isManager(sid) { return hasRole(sid, ['owner', 'manager']); }
+
+    function storeDoc(sid) {
+      return get(/databases/$(database)/documents/stores/$(sid)).data;
+    }
+
+    function isExpiredStore(d) {
+      return d.planId != 'free' && (
+        ('planExpiresAt' in d && isNum(d.planExpiresAt) && d.planExpiresAt <= request.time.toMillis()) ||
+        ('planExpires' in d && isNum(d.planExpires) && d.planExpires <= request.time.toMillis())
+      );
+    }
+
+    function hasPaidPlan(sid) {
+      return storeDoc(sid).planId in ['pro', 'business'] && !isExpiredStore(storeDoc(sid));
+    }
+
+    // ---------- Validators ----------
+    function isValidPlan(d) {
+      return d.keys().hasAll(['name', 'price', 'maxProducts', 'features', 'description'])
+        && d.keys().hasOnly(['name', 'price', 'maxProducts', 'features', 'description'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 80
+        && isNum(d.price) && d.price >= 0
+        && isNum(d.maxProducts) && d.maxProducts >= -1
+        && isOptStr(d, 'description', 500)
+        && d.features is map
+        && d.features.keys().hasAll(['suppliers', 'employees', 'fullReports', 'backup', 'advancedInvoices'])
+        && d.features.keys().hasOnly(['suppliers', 'employees', 'fullReports', 'backup', 'advancedInvoices', 'aiSales'])
+        && d.features.suppliers is bool
+        && d.features.employees is bool
+        && d.features.fullReports is bool
+        && d.features.backup is bool
+        && d.features.advancedInvoices is bool
+        && (!('aiSales' in d.features) || d.features.aiSales is bool);
+    }
+
+    function isValidPlanTier(id, d) {
+      return (id == 'free' && d.maxProducts >= 1 && d.maxProducts <= 10 && (!('aiSales' in d.features) || d.features.aiSales == false))
+        || (id == 'pro' && d.maxProducts >= 1 && d.maxProducts <= 500)
+        || (id == 'business' && d.maxProducts == -1)
+        || !(id in ['free', 'pro', 'business']);
+    }
+
+    function isValidPaymentMethod(m) {
+      return m is map
+        && m.keys().hasAll(['id', 'provider', 'number', 'active'])
+        && m.keys().hasOnly(['id', 'provider', 'number', 'accountName', 'note', 'active'])
+        && m.id is string && m.id.size() >= 1 && m.id.size() <= 64
+        && m.provider is string && m.provider.size() >= 1 && m.provider.size() <= 80
+        && m.number is string && m.number.size() >= 1 && m.number.size() <= 40
+        && isOptStr(m, 'accountName', 100)
+        && isOptStr(m, 'note', 200)
+        && m.active is bool;
+    }
+
+    function isValidPlatformSettings(d) {
+      return d.keys().hasOnly(['paymentMethods', 'paymentInfo', 'supportPhone', 'supportEmail'])
+        && (!('paymentMethods' in d) || (
+          d.paymentMethods is list
+          && d.paymentMethods.size() <= 20
+          && (d.paymentMethods.size() == 0 || isValidPaymentMethod(d.paymentMethods[0]))
+        ))
+        && isOptStr(d, 'paymentInfo', 4000)
+        && isOptStr(d, 'supportPhone', 40)
+        && isOptStr(d, 'supportEmail', 180);
+    }
+
+    function isValidUserProfile(d) {
+      return d.keys().hasAll(['name', 'email', 'storeId', 'createdAt'])
+        && d.keys().hasOnly(['name', 'email', 'storeId', 'disabled', 'createdAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 180
+        && isValidId(d.storeId)
+        && isOptBool(d, 'disabled')
+        && isNum(d.createdAt);
+    }
+
+    function isValidSubRequest(d) {
+      return d.keys().hasAll(['uid', 'storeId', 'storeName', 'ownerName', 'planId', 'planName', 'months', 'amount', 'reference', 'status', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'storeId', 'storeName', 'ownerName', 'planId', 'planName', 'months', 'amount', 'reference', 'note', 'startsAt', 'expiresAt', 'status', 'adminNote', 'createdAt', 'decidedAt'])
+        && isValidId(d.uid) && isValidId(d.storeId) && isValidId(d.planId)
+        && d.storeName is string && d.storeName.size() <= 120
+        && d.ownerName is string && d.ownerName.size() <= 120
+        && d.planName is string && d.planName.size() <= 80
+        && isNum(d.months) && d.months >= 1 && d.months <= 36
+        && isNum(d.amount) && d.amount >= 0
+        && d.reference is string && d.reference.size() >= 1 && d.reference.size() <= 120
+        && isOptStr(d, 'note', 400)
+        && isOptNum(d, 'startsAt')
+        && isOptNum(d, 'expiresAt')
+        && d.status in ['pending', 'approved', 'rejected']
+        && isOptStr(d, 'adminNote', 400)
+        && isNum(d.createdAt)
+        && isOptNum(d, 'decidedAt');
+    }
+
+    function isValidComplaint(d) {
+      return d.keys().hasAll(['uid', 'storeId', 'storeName', 'subject', 'message', 'status', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'storeId', 'storeName', 'subject', 'message', 'status', 'reply', 'createdAt'])
+        && isValidId(d.uid) && isValidId(d.storeId)
+        && d.storeName is string && d.storeName.size() <= 120
+        && d.subject is string && d.subject.size() >= 1 && d.subject.size() <= 160
+        && d.message is string && d.message.size() >= 1 && d.message.size() <= 2000
+        && d.status in ['open', 'closed']
+        && isOptStr(d, 'reply', 2000)
+        && isNum(d.createdAt);
+    }
+
+    function isValidAiSalesSettings(d) {
+      return d is map
+        && d.keys().hasAll(['enabled', 'autoExecute', 'triggerPrefix', 'defaultCustomerName', 'requireTriggerPhrase', 'voiceFeedback'])
+        && d.keys().hasOnly(['enabled', 'autoExecute', 'triggerPrefix', 'defaultCustomerName', 'requireTriggerPhrase', 'voiceFeedback'])
+        && d.enabled is bool
+        && d.autoExecute is bool
+        && d.triggerPrefix is string && d.triggerPrefix.size() <= 120
+        && d.defaultCustomerName is string && d.defaultCustomerName.size() <= 120
+        && d.requireTriggerPhrase is bool
+        && d.voiceFeedback is bool;
+    }
+
+    function isValidStore(d) {
+      return d.keys().hasAll(['name', 'ownerId', 'planId', 'status', 'currency', 'createdAt'])
+        && d.keys().hasOnly(['name', 'ownerId', 'planId', 'planStartsAt', 'planExpires', 'planExpiresAt', 'status', 'currency', 'phone', 'address', 'logo', 'defaultMinStock', 'subAlertDays', 'aiSalesSettings', 'counters', 'createdAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
+        && isValidId(d.ownerId)
+        && isValidId(d.planId)
+        && (!('planStartsAt' in d) || d.planStartsAt == null || isNum(d.planStartsAt))
+        && (!('planExpires' in d) || d.planExpires == null || isNum(d.planExpires))
+        && (!('planExpiresAt' in d) || d.planExpiresAt == null || isNum(d.planExpiresAt))
+        && d.status in ['active', 'disabled']
+        && d.currency is string && d.currency.size() >= 1 && d.currency.size() <= 10
+        && isOptStr(d, 'phone', 40)
+        && isOptStr(d, 'address', 250)
+        && isOptStr(d, 'logo', 300000)
+        && (!('defaultMinStock' in d) || d.defaultMinStock == null || (isNum(d.defaultMinStock) && d.defaultMinStock >= 0 && d.defaultMinStock <= 1000000))
+        && (!('subAlertDays' in d) || d.subAlertDays == null || (isNum(d.subAlertDays) && d.subAlertDays >= 1 && d.subAlertDays <= 90))
+        && (!('aiSalesSettings' in d) || d.aiSalesSettings == null || isValidAiSalesSettings(d.aiSalesSettings))
+        && (!('counters' in d) || d.counters is map)
+        && isNum(d.createdAt);
+    }
+
+    function isValidMember(d) {
+      return d.keys().hasAll(['name', 'email', 'role', 'active'])
+        && d.keys().hasOnly(['name', 'email', 'role', 'active', 'createdAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 180
+        && d.role in ['owner', 'manager', 'sales', 'inventory', 'accountant']
+        && d.active is bool
+        && isOptNum(d, 'createdAt');
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll(['name', 'unit', 'buy', 'sell', 'qty', 'min', 'createdAt'])
+        && d.keys().hasOnly(['name', 'sku', 'barcode', 'category', 'unit', 'buy', 'sell', 'qty', 'min', 'expiry', 'image', 'demo', 'createdAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 160
+        && isOptStr(d, 'sku', 80) && isOptStr(d, 'barcode', 80) && isOptStr(d, 'category', 80)
+        && d.unit is string && d.unit.size() >= 1 && d.unit.size() <= 30
+        && isNum(d.buy) && d.buy >= 0
+        && isNum(d.sell) && d.sell >= 0
+        && isNum(d.qty) && d.qty >= 0
+        && isNum(d.min) && d.min >= 0
+        && isOptStr(d, 'expiry', 30)
+        && isOptStr(d, 'image', 300000)
+        && isOptBool(d, 'demo')
+        && isNum(d.createdAt);
+    }
+
+    function isValidSale(d) {
+      return d.keys().hasAll(['number', 'items', 'subtotal', 'discount', 'total', 'paid', 'remaining', 'method', 'createdAt', 'by'])
+        && d.keys().hasOnly(['demo', 'number', 'items', 'subtotal', 'discount', 'total', 'paid', 'remaining', 'method', 'customerId', 'customerName', 'customerPhone', 'customerAddress', 'createdAt', 'by', 'returnedTotal', 'returnedCost', 'debtCredited'])
+        && isNum(d.number) && d.number >= 0
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 200 && d.items[0] is map
+        && isNum(d.subtotal) && isNum(d.discount) && isNum(d.total) && isNum(d.paid) && isNum(d.remaining)
+        && d.method in ['cash', 'credit', 'partial']
+        && isOptStr(d, 'customerId', 128) && isOptStr(d, 'customerName', 120) && isOptStr(d, 'customerPhone', 40) && isOptStr(d, 'customerAddress', 250)
+        && d.by is string && d.by.size() <= 120
+        && isOptNum(d, 'returnedTotal') && isOptNum(d, 'returnedCost') && isOptNum(d, 'debtCredited')
+        && isOptBool(d, 'demo')
+        && isNum(d.createdAt);
+    }
+
+    function isValidPurchase(d) {
+      return d.keys().hasAll(['number', 'items', 'total', 'paid', 'remaining', 'supplierId', 'supplierName', 'createdAt', 'by'])
+        && d.keys().hasOnly(['number', 'items', 'total', 'paid', 'remaining', 'supplierId', 'supplierName', 'supplierPhone', 'supplierAddress', 'createdAt', 'by'])
+        && isNum(d.number) && d.number >= 0
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 200 && d.items[0] is map
+        && isNum(d.total) && isNum(d.paid) && isNum(d.remaining)
+        && isValidId(d.supplierId)
+        && d.supplierName is string && d.supplierName.size() <= 120
+        && isOptStr(d, 'supplierPhone', 40) && isOptStr(d, 'supplierAddress', 250)
+        && d.by is string && d.by.size() <= 120
+        && isNum(d.createdAt);
+    }
+
+    function isValidParty(d) {
+      return d.keys().hasAll(['name', 'debt', 'createdAt'])
+        && d.keys().hasOnly(['name', 'phone', 'address', 'notes', 'products', 'debt', 'demo', 'createdAt'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 120
+        && isOptStr(d, 'phone', 40) && isOptStr(d, 'address', 250) && isOptStr(d, 'notes', 500) && isOptStr(d, 'products', 300)
+        && isNum(d.debt) && d.debt >= 0
+        && isOptBool(d, 'demo')
+        && isNum(d.createdAt);
+    }
+
+    function isValidPayment(d) {
+      return d.keys().hasAll(['number', 'type', 'kind', 'partyId', 'partyName', 'amount', 'balanceAfter', 'createdAt', 'by'])
+        && d.keys().hasOnly(['number', 'type', 'kind', 'partyId', 'partyName', 'partyPhone', 'partyAddress', 'amount', 'balanceAfter', 'note', 'createdAt', 'by'])
+        && isNum(d.number) && d.number >= 0
+        && d.type in ['payment', 'debt']
+        && d.kind in ['customer', 'supplier']
+        && isValidId(d.partyId)
+        && d.partyName is string && d.partyName.size() <= 120
+        && isOptStr(d, 'partyPhone', 40) && isOptStr(d, 'partyAddress', 250)
+        && isNum(d.amount) && d.amount > 0
+        && isNum(d.balanceAfter) && d.balanceAfter >= 0
+        && isOptStr(d, 'note', 300)
+        && d.by is string && d.by.size() <= 120
+        && isNum(d.createdAt);
+    }
+
+    function isValidReturn(d) {
+      return d.keys().hasAll(['saleId', 'saleNumber', 'items', 'total', 'cost', 'debtReduction', 'cashRefund', 'createdAt', 'by'])
+        && d.keys().hasOnly(['saleId', 'saleNumber', 'items', 'total', 'cost', 'debtReduction', 'cashRefund', 'customerId', 'createdAt', 'by'])
+        && isValidId(d.saleId)
+        && isNum(d.saleNumber) && d.saleNumber >= 0
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 200 && d.items[0] is map
+        && isNum(d.total) && isNum(d.cost) && isNum(d.debtReduction) && isNum(d.cashRefund)
+        && isOptStr(d, 'customerId', 128)
+        && d.by is string && d.by.size() <= 120
+        && isNum(d.createdAt);
+    }
+
+    function isValidExpense(d) {
+      return d.keys().hasAll(['category', 'amount', 'date', 'createdAt'])
+        && d.keys().hasOnly(['category', 'amount', 'description', 'date', 'receipt', 'demo', 'createdAt'])
+        && d.category is string && d.category.size() >= 1 && d.category.size() <= 80
+        && isNum(d.amount) && d.amount > 0
+        && isOptStr(d, 'description', 300)
+        && d.date is string && d.date.size() >= 8 && d.date.size() <= 20
+        && isOptStr(d, 'receipt', 300000)
+        && isOptBool(d, 'demo')
+        && isNum(d.createdAt);
+    }
+
+    function isValidCashMove(d) {
+      return d.keys().hasAll(['type', 'amount', 'reason', 'kind', 'createdAt', 'by'])
+        && d.keys().hasOnly(['demo', 'type', 'amount', 'reason', 'kind', 'createdAt', 'by'])
+        && d.type in ['in', 'out']
+        && isNum(d.amount) && d.amount >= 0
+        && d.reason is string && d.reason.size() >= 1 && d.reason.size() <= 240
+        && d.kind is string && d.kind.size() >= 1 && d.kind.size() <= 40
+        && d.by is string && d.by.size() <= 120
+        && isOptBool(d, 'demo')
+        && isNum(d.createdAt);
+    }
+
+    function isValidAudit(d) {
+      return d.keys().hasAll(['who', 'action', 'entity', 'detail', 'createdAt'])
+        && d.keys().hasOnly(['who', 'action', 'entity', 'detail', 'createdAt'])
+        && d.who is string && d.who.size() <= 120
+        && d.action is string && d.action.size() <= 80
+        && d.entity is string && d.entity.size() <= 80
+        && d.detail is string && d.detail.size() <= 300
+        && isNum(d.createdAt);
+    }
+
+    function isValidDailyReport(d) {
+      return d.keys().hasAll(['date', 'submittedByUid', 'submittedByName', 'submittedByRole', 'summary', 'newProducts', 'newExpenses', 'createdAt'])
+        && d.keys().hasOnly(['date', 'submittedByUid', 'submittedByName', 'submittedByRole', 'note', 'summary', 'newProducts', 'newExpenses', 'createdAt'])
+        && d.date is string && d.date.size() >= 8 && d.date.size() <= 20
+        && isValidId(d.submittedByUid)
+        && d.submittedByName is string && d.submittedByName.size() >= 1 && d.submittedByName.size() <= 120
+        && d.submittedByRole in ['owner', 'manager', 'sales', 'inventory', 'accountant']
+        && isOptStr(d, 'note', 500)
+        && d.summary is map
+        && d.newProducts is list && d.newProducts.size() <= 100 && (d.newProducts.size() == 0 || d.newProducts[0] is map)
+        && d.newExpenses is list && d.newExpenses.size() <= 100 && (d.newExpenses.size() == 0 || d.newExpenses[0] is map)
+        && isNum(d.createdAt);
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll(['greeting', 'message', 'detail', 'date', 'byName', 'byUid', 'read', 'createdAt'])
+        && d.keys().hasOnly(['kind', 'greeting', 'message', 'detail', 'reportId', 'productId', 'targetPath', 'date', 'byName', 'byUid', 'read', 'createdAt'])
+        && (!('kind' in d) || d.kind in ['daily_report', 'low_stock', 'subscription'])
+        && d.greeting is string && d.greeting.size() >= 1 && d.greeting.size() <= 60
+        && d.message is string && d.message.size() >= 1 && d.message.size() <= 160
+        && d.detail is string && d.detail.size() <= 400
+        && (!('reportId' in d) || d.reportId == null || isValidId(d.reportId))
+        && (!('productId' in d) || d.productId == null || isValidId(d.productId))
+        && isOptStr(d, 'targetPath', 200)
+        && (!('kind' in d) || d.kind != 'daily_report' || ('reportId' in d && isValidId(d.reportId)))
+        && d.date is string && d.date.size() >= 8 && d.date.size() <= 20
+        && d.byName is string && d.byName.size() >= 1 && d.byName.size() <= 120
+        && isValidId(d.byUid)
+        && d.read is bool
+        && isNum(d.createdAt);
+    }
+
+    function isValidAiSalesRule(d) {
+      return d.keys().hasAll(['phrase', 'label', 'mode', 'active', 'by', 'createdAt'])
+        && d.keys().hasOnly(['phrase', 'label', 'mode', 'active', 'defaultProductId', 'defaultProductName', 'defaultQty', 'defaultPrice', 'defaultCustomerName', 'defaultMethod', 'by', 'createdAt'])
+        && d.phrase is string && d.phrase.size() >= 1 && d.phrase.size() <= 180
+        && d.label is string && d.label.size() >= 1 && d.label.size() <= 100
+        && d.mode in ['smart_parse', 'preset_sale']
+        && d.active is bool
+        && (!('defaultProductId' in d) || d.defaultProductId == null || isValidId(d.defaultProductId))
+        && isOptStr(d, 'defaultProductName', 160)
+        && (!('defaultQty' in d) || d.defaultQty == null || (isNum(d.defaultQty) && d.defaultQty >= 0))
+        && (!('defaultPrice' in d) || d.defaultPrice == null || (isNum(d.defaultPrice) && d.defaultPrice >= 0))
+        && isOptStr(d, 'defaultCustomerName', 120)
+        && (!('defaultMethod' in d) || d.defaultMethod == null || d.defaultMethod in ['cash', 'credit', 'partial'])
+        && d.by is string && d.by.size() >= 1 && d.by.size() <= 120
+        && isNum(d.createdAt);
+    }
+
+    function isValidAiSalesLog(d) {
+      return d.keys().hasAll(['transcript', 'status', 'summary', 'by', 'createdAt'])
+        && d.keys().hasOnly(['transcript', 'matchedRulePhrase', 'status', 'summary', 'saleId', 'saleNumber', 'total', 'customerName', 'error', 'by', 'createdAt'])
+        && d.transcript is string && d.transcript.size() >= 1 && d.transcript.size() <= 1000
+        && isOptStr(d, 'matchedRulePhrase', 180)
+        && d.status in ['executed', 'preview', 'failed']
+        && d.summary is string && d.summary.size() <= 300
+        && (!('saleId' in d) || d.saleId == null || isValidId(d.saleId))
+        && isOptNum(d, 'saleNumber')
+        && isOptNum(d, 'total')
+        && isOptStr(d, 'customerName', 120)
+        && isOptStr(d, 'error', 300)
+        && d.by is string && d.by.size() >= 1 && d.by.size() <= 120
+        && isNum(d.createdAt);
+    }
+
+    // ---------- المنصة ----------
+    match /admins/{uid} {
+      allow read, write: if false;
+    }
+
+    match /plans/{id} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(id) && isValidPlan(incoming()) && isValidPlanTier(id, incoming());
+      allow delete: if false;
+    }
+
+    match /settings/{id} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(id) && isValidPlatformSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(uid) && isValidUserProfile(incoming())
+                    && (request.auth.uid == uid || isManager(incoming().storeId))
+                    && !('disabled' in incoming() && request.auth.uid == uid)
+                    && existsAfter(/databases/$(database)/documents/stores/$(incoming().storeId));
+      allow update: if isSignedIn() && isValidId(uid)
+                    && incoming().createdAt == existing().createdAt
+                    && incoming().storeId == existing().storeId
+                    && incoming().email == existing().email
+                    && (
+                      (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['disabled']) && incoming().disabled is bool)
+                      || (isValidUserProfile(incoming()) && (
+                        isAdmin()
+                        || (request.auth.uid == uid && incoming().diff(existing()).affectedKeys().hasOnly(['name']))
+                        || (isManager(existing().storeId)
+                            && get(/databases/$(database)/documents/stores/$(existing().storeId)).data.ownerId != uid
+                            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'disabled']))
+                      ))
+                    );
+      allow delete: if false;
+    }
+
+    match /subRequests/{id} {
+      allow get: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(id) && isValidSubRequest(incoming())
+                    && incoming().uid == request.auth.uid
+                    && incoming().status == 'pending'
+                    && !('adminNote' in incoming())
+                    && !('decidedAt' in incoming())
+                    && hasRole(incoming().storeId, ['owner']);
+      allow update: if isAdmin() && isValidId(id)
+                    && incoming().uid == existing().uid
+                    && incoming().storeId == existing().storeId
+                    && incoming().createdAt == existing().createdAt
+                    && (
+                      (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'decidedAt', 'adminNote', 'startsAt', 'expiresAt'])
+                        && incoming().status in ['pending', 'approved', 'rejected']
+                        && isOptNum(incoming(), 'decidedAt')
+                        && isOptStr(incoming(), 'adminNote', 400)
+                        && isOptNum(incoming(), 'startsAt')
+                        && isOptNum(incoming(), 'expiresAt'))
+                      || isValidSubRequest(incoming())
+                    );
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    match /complaints/{id} {
+      allow get: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(id) && isValidComplaint(incoming())
+                    && incoming().uid == request.auth.uid
+                    && incoming().status == 'open'
+                    && isMember(incoming().storeId);
+      allow update: if isAdmin() && isValidId(id) && isValidComplaint(incoming())
+                    && incoming().uid == existing().uid
+                    && incoming().storeId == existing().storeId
+                    && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(id);
+    }
+
+    // ---------- المتجر ----------
+    match /stores/{sid} {
+      allow get: if isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid) || isMemberBase(sid);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(sid) && isValidStore(incoming())
+                    && incoming().ownerId == request.auth.uid
+                    && incoming().planId == 'free'
+                    && incoming().status == 'active'
+                    && (!('planExpires' in incoming()) || incoming().planExpires == null)
+                    && (!('planExpiresAt' in incoming()) || incoming().planExpiresAt == null);
+      allow update: if isSignedIn() && isValidId(sid)
+                    && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+                    && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+                    && (
+                      (isAdmin()
+                          && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+                          && incoming().status in ['active', 'disabled'])
+                      || (isAdmin()
+                          && incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'planStartsAt', 'planExpiresAt', 'planExpires'])
+                          && isValidId(incoming().planId)
+                          && (!('planStartsAt' in incoming()) || incoming().planStartsAt == null || isNum(incoming().planStartsAt))
+                          && (!('planExpiresAt' in incoming()) || incoming().planExpiresAt == null || isNum(incoming().planExpiresAt))
+                          && (!('planExpires' in incoming()) || incoming().planExpires == null || isNum(incoming().planExpires)))
+                      || (existing().status == 'active'
+                          && isMemberBase(sid)
+                          && incoming().diff(existing()).affectedKeys().hasOnly(['counters'])
+                          && incoming().counters is map)
+                      || (existing().status == 'active'
+                          && (
+                            isAdmin()
+                            || (existing().ownerId == request.auth.uid && userNotDisabled())
+                            || (isMemberBase(sid) && memberDoc(sid).role in ['owner', 'manager'])
+                          )
+                          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'logo', 'currency', 'defaultMinStock', 'subAlertDays'])
+                          && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 120
+                          && incoming().currency is string && incoming().currency.size() >= 1 && incoming().currency.size() <= 10
+                          && isOptStr(incoming(), 'phone', 40)
+                          && isOptStr(incoming(), 'address', 250)
+                          && isOptStr(incoming(), 'logo', 300000)
+                          && (!('defaultMinStock' in incoming()) || incoming().defaultMinStock == null || (isNum(incoming().defaultMinStock) && incoming().defaultMinStock >= 0 && incoming().defaultMinStock <= 1000000))
+                          && (!('subAlertDays' in incoming()) || incoming().subAlertDays == null || (isNum(incoming().subAlertDays) && incoming().subAlertDays >= 1 && incoming().subAlertDays <= 90)))
+                      || (existing().status == 'active'
+                          && (
+                            isAdmin()
+                            || ((existing().planId in ['pro', 'business'] && !isExpiredStore(existing()))
+                                && ((existing().ownerId == request.auth.uid && userNotDisabled())
+                                    || (isMemberBase(sid) && memberDoc(sid).role in ['owner', 'manager'])))
+                          )
+                          && incoming().diff(existing()).affectedKeys().hasOnly(['aiSalesSettings'])
+                          && isValidAiSalesSettings(incoming().aiSalesSettings))
+                      || (isValidStore(incoming()) && (
+                        isAdmin()
+                        || (existing().status == 'active' && isMemberBase(sid) && memberDoc(sid).role in ['owner', 'manager'] && (
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'logo', 'currency', 'defaultMinStock', 'subAlertDays', 'counters'])
+                          || (isExpiredStore(existing())
+                              && incoming().planId == 'free'
+                              && (!('planStartsAt' in incoming()) || incoming().planStartsAt == null)
+                              && (!('planExpiresAt' in incoming()) || incoming().planExpiresAt == null)
+                              && (!('planExpires' in incoming()) || incoming().planExpires == null)
+                              && incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'planStartsAt', 'planExpiresAt', 'planExpires']))
+                        ))
+                      ))
+                    );
+      allow delete: if isAdmin() && isValidId(sid);
+
+      match /members/{uid} {
+        allow get: if isAdmin() || (isSignedIn() && request.auth.uid == uid) || isManager(sid);
+        allow list: if isAdmin() || isManager(sid);
+        allow create: if isSignedIn() && isValidId(uid) && isValidMember(incoming()) && (
+          (request.auth.uid == uid && incoming().role == 'owner' && getAfter(/databases/$(database)/documents/stores/$(sid)).data.ownerId == uid)
+          || (isManager(sid) && incoming().role in ['manager', 'sales', 'inventory', 'accountant'])
+        );
+        allow update: if isSignedIn() && isValidId(uid) && isValidMember(incoming())
+                      && incoming().email == existing().email && (
+          (isManager(sid) && existing().role != 'owner' && incoming().role != 'owner' && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'name']))
+          || (request.auth.uid == uid && isMember(sid) && incoming().diff(existing()).affectedKeys().hasOnly(['name']))
+        );
+        allow delete: if isValidId(uid) && isManager(sid) && existing().role != 'owner';
+      }
+
+      match /products/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant']);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant']) && isValidProduct(incoming());
+        allow update: if isValidId(id)
+                      && incoming().createdAt == existing().createdAt
+                      && (
+                        (hasMemberRoleFast(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant'])
+                            && incoming().diff(existing()).affectedKeys().hasOnly(['qty', 'buy'])
+                            && (!('qty' in incoming().diff(existing()).affectedKeys()) || (isNum(incoming().qty) && incoming().qty >= 0))
+                            && (!('buy' in incoming().diff(existing()).affectedKeys()) || (isNum(incoming().buy) && incoming().buy >= 0)))
+                        || (hasRole(sid, ['owner', 'manager', 'inventory', 'sales', 'accountant']) && isValidProduct(incoming()))
+                      );
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory']);
+      }
+
+      match /sales/{id} {
+        allow get, list: if isMember(sid);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidSale(incoming());
+        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidSale(incoming())
+                      && incoming().createdAt == existing().createdAt && incoming().number == existing().number;
+        allow delete: if isValidId(id) && isManager(sid) && existing().keys().hasAny(['demo']);
+      }
+
+      match /purchases/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']) && isValidPurchase(incoming());
+        allow update, delete: if false;
+      }
+
+      match /customers/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'sales', 'accountant']);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant']) && isValidParty(incoming());
+        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant'])
+                      && incoming().createdAt == existing().createdAt
+                      && (
+                        (incoming().diff(existing()).affectedKeys().hasOnly(['debt', 'phone', 'address'])
+                            && (!('debt' in incoming().diff(existing()).affectedKeys()) || (isNum(incoming().debt) && incoming().debt >= 0))
+                            && isOptStr(incoming(), 'phone', 40)
+                            && isOptStr(incoming(), 'address', 250))
+                        || isValidParty(incoming())
+                      );
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'accountant']);
+      }
+
+      match /suppliers/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']) && isValidParty(incoming());
+        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant'])
+                      && incoming().createdAt == existing().createdAt
+                      && (
+                        (incoming().diff(existing()).affectedKeys().hasOnly(['debt'])
+                            && isNum(incoming().debt) && incoming().debt >= 0)
+                        || isValidParty(incoming())
+                      );
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'inventory', 'accountant']);
+      }
+
+      match /payments/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'sales', 'inventory', 'accountant']);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales', 'inventory', 'accountant']) && isValidPayment(incoming());
+        allow update, delete: if false;
+      }
+
+      match /returns/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'sales', 'accountant']);
+        allow create: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidReturn(incoming());
+        allow update, delete: if false;
+      }
+
+      match /expenses/{id} {
+        allow get, list: if isMember(sid);
+        allow create: if isValidId(id) && isMember(sid) && isValidExpense(incoming());
+        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']) && isValidExpense(incoming())
+                      && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']);
+      }
+
+      match /cashMoves/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'accountant']);
+        allow create: if isValidId(id) && isMember(sid) && isValidCashMove(incoming());
+        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']) && isValidCashMove(incoming())
+                      && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']);
+      }
+
+      match /audit/{id} {
+        allow get, list: if isAdmin() || isManager(sid);
+        allow create: if isValidId(id) && isMember(sid) && isValidAudit(incoming());
+        allow update, delete: if false;
+      }
+
+      match /dailyReports/{id} {
+        allow get, list: if isMember(sid);
+        allow create: if isValidId(id) && isMember(sid)
+                      && incoming().submittedByUid == request.auth.uid
+                      && isValidDailyReport(incoming());
+        allow update, delete: if false;
+      }
+
+      match /notifications/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'accountant']);
+        allow create: if isValidId(id) && isMember(sid)
+                      && incoming().byUid == request.auth.uid
+                      && incoming().read == false
+                      && isValidNotification(incoming());
+        allow update: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant'])
+                      && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+                      && incoming().read is bool;
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'accountant']);
+      }
+
+      match /aiSalesRules/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'sales']);
+        allow create: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidAiSalesRule(incoming());
+        allow update: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidAiSalesRule(incoming())
+                      && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(id) && hasRole(sid, ['owner', 'manager', 'sales']);
+      }
+
+      match /aiSalesLogs/{id} {
+        allow get, list: if hasRole(sid, ['owner', 'manager', 'sales', 'accountant']);
+        allow create: if isValidId(id) && hasPaidPlan(sid) && hasRole(sid, ['owner', 'manager', 'sales']) && isValidAiSalesLog(incoming());
+        allow update: if false;
+        allow delete: if isValidId(id) && isManager(sid);
+      }
+    }
+  }
+}

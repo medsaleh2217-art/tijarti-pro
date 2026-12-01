@@ -1,0 +1,6 @@
+{
+  "name": "تجارتي برو | Tijarti PRO",
+  "description": "تجارتي برو — نظام ذكي ومتكامل لإدارة المحلات التجارية",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
