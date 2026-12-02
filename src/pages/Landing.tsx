@@ -6,7 +6,8 @@ import {
 } from 'lucide-react'
 import { Logo } from '../components/Layout'
 import { PWAInstallButton } from '../components/PWAControls'
-import { DEFAULT_PLANS, formatProductLimit } from '../lib/perms'
+import { useAuth } from '../lib/auth'
+import { formatProductLimit } from '../lib/perms'
 import { formatMoney } from '../lib/format'
 
 const CAPABILITIES = [
@@ -90,10 +91,24 @@ const FAQS = [
 ]
 
 export default function Landing() {
+  const { plans, siteConfig } = useAuth()
   const [openFaq, setOpenFaq] = useState<number | null>(0)
 
   return (
     <div className="min-h-full bg-[#f4f7fb] text-slate-900">
+      {siteConfig.announcementEnabled && siteConfig.announcementText && (
+        <div className="bg-brand-600 px-4 py-2 text-center text-xs font-bold text-white">
+          <span>{siteConfig.announcementText}</span>
+          {siteConfig.announcementLink && (
+            siteConfig.announcementLink.startsWith('/') ? (
+              <Link to={siteConfig.announcementLink} className="ms-2 underline hover:opacity-90">التفاصيل</Link>
+            ) : (
+              <a href={siteConfig.announcementLink} target="_blank" rel="noreferrer" className="ms-2 underline hover:opacity-90">التفاصيل</a>
+            )
+          )}
+        </div>
+      )}
+
       {/* Top Bar: 3-zone contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3.5 lg:px-8">
@@ -123,21 +138,20 @@ export default function Landing() {
         <div className="grid items-stretch gap-10 lg:grid-cols-12">
           <div className="flex flex-col justify-center lg:col-span-6">
             <p className="text-sm font-semibold text-slate-500">
-              تجارتي برو (Tijarti PRO) · إدارة المحلات في موريتانيا · مبيعات · مخزون · ديون
+              {siteConfig.heroKicker}
             </p>
             <h1 className="mt-3 max-w-xl text-balance text-3xl font-extrabold leading-tight text-navy-900 sm:text-4xl lg:text-[2.65rem]">
-              نظام إدارة المحلات والمبيعات والمخزون في موريتانيا، بدل الدفاتر الورقية.
+              {siteConfig.heroTitle}
             </h1>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
-              برنامج عربي متكامل لأصحاب المحلات التجارية والبقالات والصيدليات ومحلات الملابس والإلكترونيات في موريتانيا.
-              كل عملية بيع بالأوقية الموريتانية <span dir="ltr">(MRU)</span> تخصم من المخزون وتُقيَّد في الصندوق وتضبط ديون الزبائن لحظياً.
+              {siteConfig.heroSubtitle}
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link to="/register" className="btn-brand whitespace-nowrap !px-6 !py-3 text-base">
-                أنشئ متجرك مجاناً <ArrowLeft size={18} />
+                {siteConfig.heroPrimaryCta} <ArrowLeft size={18} />
               </Link>
               <Link to="/login" className="btn-ghost whitespace-nowrap !px-5 !py-3 text-base">
-                دخول التاجر أو الموظف
+                {siteConfig.heroSecondaryCta}
               </Link>
             </div>
             <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-500">
@@ -227,9 +241,9 @@ export default function Landing() {
       <section id="features" className="border-t border-slate-200 bg-white py-16">
         <div className="mx-auto max-w-6xl px-4 lg:px-8">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">نظام متكامل لإدارة المبيعات والمخزون والديون في متجرك</h2>
+            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">{siteConfig.featuresTitle}</h2>
             <p className="mt-2 text-sm text-slate-600 sm:text-base">
-              صُمّم برنامج تجارتي برو ليربط نقطة البيع بالمخزون والصندوق والفواتير تلقائياً دون إدخال مكرر أو جداول معقدة.
+              {siteConfig.featuresSubtitle}
             </p>
           </div>
           <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -270,11 +284,11 @@ export default function Landing() {
       <section id="plans" className="border-t border-slate-200 bg-white py-16">
         <div className="mx-auto max-w-6xl px-4 lg:px-8">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">باقات برنامج إدارة المحلات بالأوقية الموريتانية (MRU)</h2>
-            <p className="mt-2 text-sm text-slate-600 sm:text-base">ابدأ مجاناً، ورقِّ في أي وقت عندما يكبر متجرك وفريق عملك.</p>
+            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">{siteConfig.plansTitle}</h2>
+            <p className="mt-2 text-sm text-slate-600 sm:text-base">{siteConfig.plansSubtitle}</p>
           </div>
           <div className="mt-8 grid gap-5 md:grid-cols-3">
-            {DEFAULT_PLANS.map((p) => {
+            {plans.map((p) => {
               const feats = [
                 formatProductLimit(p.maxProducts),
                 'المبيعات ونقطة البيع والزبائن والديون',
@@ -344,7 +358,7 @@ export default function Landing() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 text-sm lg:px-8">
           <div>
             <div className="font-extrabold text-white">تجارتي برو — Tijarti PRO</div>
-            <div className="mt-0.5 text-xs text-navy-100">نظام إدارة المحلات والمبيعات والمخزون والديون في موريتانيا (MRU)</div>
+            <div className="mt-0.5 text-xs text-navy-100">{siteConfig.footerTagline}</div>
           </div>
           <div className="flex flex-wrap items-center gap-5 text-xs font-semibold">
             <Link to="/register" className="hover:text-white">إنشاء حساب متجر</Link>

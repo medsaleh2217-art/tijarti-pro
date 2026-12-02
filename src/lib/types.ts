@@ -104,6 +104,24 @@ export interface PlatformSettings {
   supportEmail?: string
 }
 
+export interface SiteConfig {
+  heroKicker: string
+  heroTitle: string
+  heroSubtitle: string
+  heroPrimaryCta: string
+  heroSecondaryCta: string
+  featuresTitle: string
+  featuresSubtitle: string
+  plansTitle: string
+  plansSubtitle: string
+  footerTagline: string
+  announcementEnabled: boolean
+  announcementText: string
+  announcementLink?: string
+  maintenanceMode: boolean
+  maintenanceMessage: string
+}
+
 export interface DailyReportSummary {
   salesCount: number
   revenue: number

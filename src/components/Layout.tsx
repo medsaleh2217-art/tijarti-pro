@@ -98,8 +98,12 @@ function CreateStoreView() {
         <button type="submit" disabled={busy} className="btn-brand w-full">
           {busy ? 'جارٍ الإنشاء…' : 'إنشاء المتجر والبدء'}
         </button>
-        <div className="flex items-center justify-between pt-1 text-sm">
-          {isAdmin && <Link to="/admin" className="font-bold text-navy-700">الذهاب لإدارة المنصة</Link>}
+        {isAdmin && (
+          <Link to="/admin" className="btn-primary w-full justify-center">
+            <ShieldCheck size={17} /> فتح لوحة تحكم المالك (إدارة الموقع وقاعدة البيانات)
+          </Link>
+        )}
+        <div className="flex items-center justify-end pt-1 text-sm">
           <button type="button" className="text-slate-500 hover:text-navy-900" onClick={logout}>تسجيل الخروج</button>
         </div>
       </form>

@@ -8,8 +8,9 @@ import { collection, doc, getDoc, onSnapshot, setDoc, updateDoc, writeBatch } fr
 import { auth, configured, db } from './firebase'
 import { OperationType, handleFirestoreError } from './firestoreError'
 import { buildExpiredSubscriptionAlert } from './alerts'
-import { DEFAULT_PLANS, PAGE_ROLES, normalizePlan, type PageKey } from './perms'
-import type { Member, Plan, Role, StoreDoc, UserProfile, WithId } from './types'
+import { DEFAULT_PLANS, PAGE_ROLES, parsePlanDoc, type PageKey } from './perms'
+import { DEFAULT_SITE_CONFIG, resolveSiteConfig } from './siteConfig'
+import type { Member, Plan, Role, SiteConfig, StoreDoc, UserProfile, WithId } from './types'
 
 import {
   getStoreExpiry,
@@ -29,6 +30,7 @@ interface AuthCtx {
   role: Role | null
   plan: Plan
   plans: Plan[]
+  siteConfig: SiteConfig
   currency: string
   blocked: string | null
   can: (p: PageKey) => boolean
@@ -52,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [store, setStore] = useState<WithId<StoreDoc> | null | undefined>(undefined)
   const [member, setMember] = useState<Member | null | undefined>(undefined)
   const [plans, setPlans] = useState<Plan[]>(DEFAULT_PLANS)
+  const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG)
   const [busy, setBusy] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const busyRef = useRef(false)
@@ -72,34 +75,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  // الملف الشخصي + الباقات
+  // الباقات وإعدادات الموقع العامة (تعمل لحظياً للزوار والمستخدمين)
+  useEffect(() => {
+    if (!configured) return
+    const offPlans = onSnapshot(
+      collection(db, 'plans'),
+      (s) => {
+        if (!s.empty) {
+          setPlans(
+            s.docs
+              .map((d) => parsePlanDoc({ ...(d.data() as Partial<Plan>), id: d.id }))
+              .sort((a, b) => a.price - b.price),
+          )
+        } else {
+          setPlans(DEFAULT_PLANS)
+        }
+      },
+      () => undefined,
+    )
+    const offSite = onSnapshot(
+      doc(db, 'settings', 'site'),
+      (s) => setSiteConfig(resolveSiteConfig(s.exists() ? (s.data() as Partial<SiteConfig>) : null)),
+      () => undefined,
+    )
+    return () => {
+      offPlans()
+      offSite()
+    }
+  }, [])
+
+  // الملف الشخصي للمستخدم المسجّل
   useEffect(() => {
     if (!user || !auth?.currentUser) return
-    const off = [
-      onSnapshot(
-        doc(db, 'users', user.uid),
-        (s) => setProfile(s.exists() ? (s.data() as UserProfile) : null),
-        (e) => {
-          setProfile(null)
-          if (!auth?.currentUser) return
-          try { handleFirestoreError(e, OperationType.GET, `users/${user.uid}`) } catch { /* logged */ }
-        },
-      ),
-      onSnapshot(
-        collection(db, 'plans'),
-        (s) => {
-          if (!s.empty) {
-            setPlans(
-              s.docs
-                .map((d) => normalizePlan({ ...(d.data() as Partial<Plan>), id: d.id }))
-                .sort((a, b) => a.price - b.price),
-            )
-          }
-        },
-        () => undefined,
-      ),
-    ]
-    return () => off.forEach((f) => f())
+    return onSnapshot(
+      doc(db, 'users', user.uid),
+      (s) => setProfile(s.exists() ? (s.data() as UserProfile) : null),
+      (e) => {
+        setProfile(null)
+        if (!auth?.currentUser) return
+        try { handleFirestoreError(e, OperationType.GET, `users/${user.uid}`) } catch { /* logged */ }
+      },
+    )
   }, [user])
 
   const storeId = profile?.storeId
@@ -205,7 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthCtx = {
     user, loading,
     profile: profile ?? null, store: store ?? null, member: member ?? null,
-    isAdmin, role, plan, plans, currency: store?.currency ?? 'MRU', blocked, can, firstPage,
+    isAdmin, role, plan, plans, siteConfig, currency: store?.currency ?? 'MRU', blocked, can, firstPage,
     // الموظفون يدخلون بمعرف الموظف (username@رمز_المتجر أو الاسم السابق)، والمالك بالبريد
     login: async (email, password) => { await signInWithEmailAndPassword(auth, resolveLoginEmail(email), password) },
     loginWithGoogle: async () => {

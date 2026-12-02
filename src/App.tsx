@@ -114,9 +114,23 @@ function SeoMetaSync() {
 }
 
 function RootEntry() {
-  const { user, loading } = useAuth()
+  const { user, loading, isAdmin, siteConfig } = useAuth()
   const { pathname } = useLocation()
   if (loading) return <Spinner />
+  if (siteConfig.maintenanceMode && !isAdmin) {
+    return (
+      <div className="grid min-h-full place-items-center bg-[#f4f7fb] p-6">
+        <div className="card max-w-md space-y-4 p-8 text-center">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-xl bg-navy-900 text-xl font-extrabold text-white">ت</div>
+          <h1 className="text-xl font-extrabold text-navy-900">تجارتي برو — صيانة مؤقتة</h1>
+          <p className="text-sm leading-relaxed text-slate-600">{siteConfig.maintenanceMessage}</p>
+          <div className="pt-2">
+            <a href="/login" className="text-xs font-bold text-navy-700 hover:underline">دخول الإدارة / المالك</a>
+          </div>
+        </div>
+      </div>
+    )
+  }
   if (!user && pathname === '/') return <Landing />
   return <Layout />
 }

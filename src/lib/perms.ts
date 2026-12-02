@@ -85,5 +85,31 @@ export function normalizePlan(raw: Partial<Plan> & { id: string }): Plan {
   }
 }
 
+export function parsePlanDoc(raw: Partial<Plan> & { id: string }): Plan {
+  const base = DEFAULT_PLANS.find((p) => p.id === raw.id) ?? DEFAULT_PLANS[0]
+  const rawMax =
+    typeof raw.maxProducts === 'number' && Number.isFinite(raw.maxProducts)
+      ? Math.trunc(raw.maxProducts)
+      : base.maxProducts
+  const maxProducts = rawMax < 0 ? -1 : rawMax
+  const rawFeat: Partial<Plan['features']> = raw.features ?? {}
+  return {
+    id: raw.id,
+    name: (raw.name ?? base.name).trim() || raw.id,
+    price: typeof raw.price === 'number' && Number.isFinite(raw.price) && raw.price >= 0 ? raw.price : base.price,
+    maxProducts,
+    description: typeof raw.description === 'string' ? raw.description.trim() : base.description,
+    features: {
+      suppliers: typeof rawFeat.suppliers === 'boolean' ? rawFeat.suppliers : base.features.suppliers,
+      employees: typeof rawFeat.employees === 'boolean' ? rawFeat.employees : base.features.employees,
+      fullReports: typeof rawFeat.fullReports === 'boolean' ? rawFeat.fullReports : base.features.fullReports,
+      backup: typeof rawFeat.backup === 'boolean' ? rawFeat.backup : base.features.backup,
+      advancedInvoices:
+        typeof rawFeat.advancedInvoices === 'boolean' ? rawFeat.advancedInvoices : base.features.advancedInvoices,
+      aiSales: typeof rawFeat.aiSales === 'boolean' ? rawFeat.aiSales : base.features.aiSales,
+    },
+  }
+}
+
 export const EXPENSE_CATEGORIES = ['الإيجار', 'الكهرباء', 'الماء', 'الرواتب', 'النقل', 'الصيانة', 'المشتريات التشغيلية', 'مصاريف أخرى']
 export const CURRENCIES = ['MRU', 'XOF', 'MAD', 'EUR', 'USD']

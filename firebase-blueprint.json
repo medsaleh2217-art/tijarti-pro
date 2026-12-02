@@ -48,6 +48,28 @@
         "supportEmail": { "type": "string", "maxLength": 180 }
       }
     },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Public website copy, announcements, and maintenance mode managed by platform owner",
+      "type": "object",
+      "properties": {
+        "heroKicker": { "type": "string", "maxLength": 200 },
+        "heroTitle": { "type": "string", "maxLength": 240 },
+        "heroSubtitle": { "type": "string", "maxLength": 600 },
+        "heroPrimaryCta": { "type": "string", "maxLength": 80 },
+        "heroSecondaryCta": { "type": "string", "maxLength": 80 },
+        "featuresTitle": { "type": "string", "maxLength": 200 },
+        "featuresSubtitle": { "type": "string", "maxLength": 400 },
+        "plansTitle": { "type": "string", "maxLength": 200 },
+        "plansSubtitle": { "type": "string", "maxLength": 400 },
+        "footerTagline": { "type": "string", "maxLength": 240 },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementText": { "type": "string", "maxLength": 300 },
+        "announcementLink": { "type": "string", "maxLength": 200 },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 500 }
+      }
+    },
     "SubRequest": {
       "title": "SubRequest",
       "description": "Manual subscription upgrade request submitted by store owner",
