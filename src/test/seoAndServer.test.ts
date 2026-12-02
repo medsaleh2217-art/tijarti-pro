@@ -84,6 +84,29 @@ describe('تهيئة النشر على Vercel وفهرسة Google SEO', () => {
     expect(escaped).not.toContain('"<y>')
     expect(escaped).toContain('&amp;')
     expect(escaped).toContain('&lt;')
+
+    const prodRobots = buildRobotsTxt('https://tijartipro.vercel.app')
+    expect(prodRobots).toContain('Sitemap: https://tijartipro.vercel.app/sitemap.xml')
+    const prodSitemap = buildSitemapXml('https://tijartipro.vercel.app', '2026-12-02')
+    expect(prodSitemap).toContain('<loc>https://tijartipro.vercel.app/</loc>')
+    expect(prodSitemap).toContain('<lastmod>2026-12-02</lastmod>')
+  })
+
+  it('يتضمن index.html وسوم SEO وOpen Graph وTwitter وSchema.org SoftwareApplication لموريتانيا', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8')
+
+    expect(html).toContain('<title>تجارتي برو | إدارة المحلات والمبيعات والمخزون في موريتانيا</title>')
+    expect(html).toContain('rel="canonical" href="https://tijartipro.vercel.app/"')
+    expect(html).toContain('name="geo.region" content="MR"')
+    expect(html).toContain('property="og:url" content="https://tijartipro.vercel.app/"')
+    expect(html).toContain('property="og:image" content="https://tijartipro.vercel.app/pwa-512x512.png"')
+    expect(html).toContain('name="twitter:card" content="summary_large_image"')
+    expect(html).toContain('name="twitter:image" content="https://tijartipro.vercel.app/pwa-512x512.png"')
+    expect(html).toContain('"@type": "SoftwareApplication"')
+    expect(html).toContain('"priceCurrency": "MRU"')
+    expect(html).toContain('"Mauritania"')
   })
 })
 

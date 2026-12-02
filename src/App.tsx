@@ -38,11 +38,66 @@ function AiSalesGuarded() {
   )
 }
 
+const DEFAULT_SEO = {
+  title: 'تجارتي برو | إدارة المحلات والمبيعات والمخزون في موريتانيا',
+  description:
+    'نظام تجارتي برو (Tijarti PRO) لإدارة المحلات في موريتانيا بالأوقية MRU: نقطة بيع بالباركود، المخزون، ديون الزبائن والأرباح. ابدأ مجاناً.',
+}
+
+const ROUTE_SEO: Record<string, { title: string; description: string }> = {
+  '/register': {
+    title: 'إنشاء حساب متجر مجاني | تجارتي برو — Tijarti PRO',
+    description:
+      'أنشئ حساب متجرك مجاناً في تجارتي برو لإدارة المبيعات والمخزون وديون الزبائن بالأوقية الموريتانية MRU في دقائق.',
+  },
+  '/login': {
+    title: 'تسجيل الدخول | تجارتي برو — نظام إدارة المحلات في موريتانيا',
+    description:
+      'سجّل الدخول إلى حساب متجرك أو حساب الموظف في تجارتي برو لمتابعة نقطة البيع والمخزون والفواتير والديون.',
+  },
+  '/forgot': {
+    title: 'استعادة كلمة المرور | تجارتي برو — Tijarti PRO',
+    description: 'استعد الوصول إلى حساب متجرك في نظام تجارتي برو لإدارة المحلات التجارية.',
+  },
+}
+
+function setMetaByName(name: string, content: string) {
+  let el = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)
+  if (!el) {
+    el = document.createElement('meta')
+    el.name = name
+    document.head.appendChild(el)
+  }
+  el.content = content
+}
+
+function setMetaByProp(property: string, content: string) {
+  let el = document.querySelector<HTMLMetaElement>(`meta[property="${property}"]`)
+  if (!el) {
+    el = document.createElement('meta')
+    el.setAttribute('property', property)
+    document.head.appendChild(el)
+  }
+  el.content = content
+}
+
 function SeoMetaSync() {
   const { pathname } = useLocation()
   const { user } = useAuth()
   useEffect(() => {
-    const cleanUrl = `${window.location.origin}${pathname}`
+    const normalizedPath = pathname === '/' ? '/' : pathname.replace(/\/+$/, '')
+    const cleanUrl = `${window.location.origin}${normalizedPath}`
+    const seo = !user && ROUTE_SEO[normalizedPath] ? ROUTE_SEO[normalizedPath] : DEFAULT_SEO
+
+    document.title = seo.title
+    setMetaByName('description', seo.description)
+    setMetaByName('twitter:title', seo.title)
+    setMetaByName('twitter:description', seo.description)
+    setMetaByName('twitter:url', cleanUrl)
+    setMetaByProp('og:title', seo.title)
+    setMetaByProp('og:description', seo.description)
+    setMetaByProp('og:url', cleanUrl)
+
     let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')
     if (!canonical) {
       canonical = document.createElement('link')
@@ -51,23 +106,9 @@ function SeoMetaSync() {
     }
     canonical.href = cleanUrl
 
-    let ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]')
-    if (!ogUrl) {
-      ogUrl = document.createElement('meta')
-      ogUrl.setAttribute('property', 'og:url')
-      document.head.appendChild(ogUrl)
-    }
-    ogUrl.content = cleanUrl
-
-    let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]')
-    if (!robots) {
-      robots = document.createElement('meta')
-      robots.name = 'robots'
-      document.head.appendChild(robots)
-    }
     const isPublicIndexable =
-      (!user && pathname === '/') || pathname === '/login' || pathname === '/register'
-    robots.content = isPublicIndexable ? 'index, follow' : 'noindex, nofollow'
+      (!user && normalizedPath === '/') || normalizedPath === '/login' || normalizedPath === '/register'
+    setMetaByName('robots', isPublicIndexable ? 'index, follow' : 'noindex, nofollow')
   }, [pathname, user])
   return null
 }

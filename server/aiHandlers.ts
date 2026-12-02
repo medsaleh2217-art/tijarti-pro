@@ -1117,6 +1117,7 @@ export function sendJson(res: ServerResponse, status: number, data: Record<strin
 export function sendText(res: ServerResponse, status: number, contentType: string, text: string): void {
   res.statusCode = status
   res.setHeader('Content-Type', contentType)
+  res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.end(text)
 }
@@ -1167,8 +1168,9 @@ export function buildRobotsTxt(origin: string): string {
   ].join('\n')
 }
 
-export function buildSitemapXml(origin: string): string {
+export function buildSitemapXml(origin: string, lastmod = new Date().toISOString().slice(0, 10)): string {
   const cleanOrigin = origin.replace(/[\r\n\x00-\x1f\x7f]/g, '').replace(/\/+$/, '')
+  const cleanLastmod = escapeXml(lastmod)
   const urls = [
     { loc: `${cleanOrigin}/`, changefreq: 'weekly', priority: '1.0' },
     { loc: `${cleanOrigin}/register`, changefreq: 'monthly', priority: '0.8' },
@@ -1177,7 +1179,7 @@ export function buildSitemapXml(origin: string): string {
   const items = urls
     .map(
       (u) =>
-        `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
+        `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${cleanLastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`,
     )
     .join('\n')
   return [

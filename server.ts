@@ -38,11 +38,13 @@ async function startServer() {
 
   app.get('/robots.txt', (req, res) => {
     const origin = resolveOriginFromHeaders(req.headers)
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600')
     res.type('text/plain; charset=utf-8').send(buildRobotsTxt(origin))
   })
 
   app.get('/sitemap.xml', (req, res) => {
     const origin = resolveOriginFromHeaders(req.headers)
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600')
     res.type('application/xml; charset=utf-8').send(buildSitemapXml(origin))
   })
 

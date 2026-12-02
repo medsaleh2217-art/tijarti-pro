@@ -13,32 +13,32 @@ const CAPABILITIES = [
   {
     num: '01',
     icon: ShoppingCart,
-    title: 'نقطة بيع سريعة وقارئ باركود',
-    desc: 'أضف عدة أصناف في فاتورة واحدة، امسح الباركود أو ابحث بالاسم، واختر الدفع نقداً أو بالدين أو دفعاً جزئياً.',
+    title: 'نقطة بيع سريعة وكاشير بالباركود',
+    desc: 'أضف عدة أصناف في فاتورة واحدة، امسح الباركود أو ابحث بالاسم، واختر الدفع نقداً أو بالدين أو دفعاً جزئياً بالأوقية (MRU).',
   },
   {
     num: '02',
     icon: Boxes,
-    title: 'المخزون وتنبيهات النفاد والصلاحية',
+    title: 'إدارة المخزون وتنبيهات النفاد والصلاحية',
     desc: 'تُخصم الكمية تلقائياً عند البيع وتُضاف عند الشراء مع حساب متوسط التكلفة المرجّح وتنبيهات قبل نفاد البضاعة.',
   },
   {
     num: '03',
     icon: Users,
-    title: 'الزبائن والموردون وكشوف الديون',
-    desc: 'سجّل مبيعات الدين والدفعات الجزئية، واطبع كشف حساب مفصّلاً لكل زبون أو مورد بالرصيد المتبقي.',
+    title: 'متابعة الزبائن والموردين وكشوف الديون',
+    desc: 'سجّل مبيعات الدين والدفعات الجزئية، واطبع كشف حساب مفصّلاً لكل زبون أو مورد بالرصيد المتبقي بالأوقية.',
   },
   {
     num: '04',
     icon: Wallet,
-    title: 'الصندوق والمصاريف وصافي الربح',
+    title: 'الصندوق والمصاريف وحساب صافي الربح',
     desc: 'كل عملية نقدية أو مصروف تُسجَّل في الصندوق تلقائياً، ليظهر لك صافي الربح الحقيقي بعد خصم التكلفة والمصاريف والمرتجعات.',
   },
   {
     num: '05',
     icon: Receipt,
     title: 'فواتير عربية وطباعة حرارية وتقارير',
-    desc: 'أصدر فواتير مرقّمة جاهزة للطباعة الحرارية 80mm أو التنزيل كملف PDF، وصدّر تقاريرك إلى Excel بضغطة واحدة.',
+    desc: 'أصدر فواتير مرقّمة جاهزة للطباعة الحرارية 80mm أو التنزيل كملف PDF، وصدّر تقارير المبيعات والمخزون إلى Excel بضغطة واحدة.',
   },
   {
     num: '06',
@@ -52,12 +52,12 @@ const STEPS = [
   {
     num: '01',
     title: 'أنشئ حساب متجرك خلال دقيقة',
-    desc: 'سجّل عبر Google أو البريد الإلكتروني، وأدخل اسم محلك والعملة المستخدمة لتفتح مساحة عمل خاصة بمتجرك.',
+    desc: 'سجّل عبر Google أو البريد الإلكتروني، وأدخل اسم محلك واختر الأوقية الموريتانية (MRU) أو العملة المناسبة لتفتح مساحة عمل خاصة بمتجرك.',
   },
   {
     num: '02',
     title: 'أضف بضاعتك أو حمّل بيانات تجريبية',
-    desc: 'أدخل منتجاتك وأسعار الشراء والبيع، أو جرّب النظام فوراً بنقرة واحدة عبر متجر تجريبي جاهز بالرسوم والفواتير.',
+    desc: 'أدخل منتجاتك وأسعار الشراء والبيع، أو جرّب برنامج إدارة المحل فوراً بنقرة واحدة عبر متجر تجريبي جاهز بالرسوم والفواتير.',
   },
   {
     num: '03',
@@ -68,7 +68,11 @@ const STEPS = [
 
 const FAQS = [
   {
-    q: 'هل أحتاج خبرة محاسبية لاستخدام تجارتي برو؟',
+    q: 'هل يناسب تجارتي برو المحلات التجارية في موريتانيا؟',
+    a: 'نعم، يدعم النظام الأوقية الموريتانية (MRU) بشكل افتراضي مع عملات متعددة، ويوفر واجهة عربية كاملة تناسب البقالات والصيدليات ومحلات الملابس والإلكترونيات في موريتانيا.',
+  },
+  {
+    q: 'هل أحتاج خبرة محاسبية لاستخدام نظام المبيعات والمخزون؟',
     a: 'لا. كل الحسابات الصعبة تتم تلقائياً في الخلفية: خصم المخزون، حساب تكلفة المبيعات، تحديث دين الزبون، وترحيل المبالغ إلى الصندوق.',
   },
   {
@@ -80,8 +84,8 @@ const FAQS = [
     a: 'ينشئ صاحب المحل حساب الموظف من صفحة «الموظفون» باسم مستخدم وكلمة مرور ويحدد صلاحيته، ثم يدخل الموظف بنفس شاشة تسجيل الدخول.',
   },
   {
-    q: 'كيف تتم الترقية من الباقة المجانية؟',
-    a: 'من صفحة «الاشتراك والباقات» داخل حسابك تختار الباقة المناسبة، وتحوّل المبلغ حسب تعليمات الدفع اليدوي ثم ترسل رقم المرجع ليتم التفعيل.',
+    q: 'كيف تتم الترقية من الباقة المجانية بالأوقية (MRU)؟',
+    a: 'من صفحة «الاشتراك والباقات» داخل حسابك تختار الباقة المناسبة، وتحوّل المبلغ عبر وسائل الدفع المعتمدة مثل بنكيلي ثم ترسل رقم المرجع ليتم التفعيل.',
   },
 ]
 
@@ -119,14 +123,14 @@ export default function Landing() {
         <div className="grid items-stretch gap-10 lg:grid-cols-12">
           <div className="flex flex-col justify-center lg:col-span-6">
             <p className="text-sm font-semibold text-slate-500">
-              نظام إدارة المحلات التجارية · مبيعات · مخزون · ديون · أرباح
+              تجارتي برو (Tijarti PRO) · إدارة المحلات في موريتانيا · مبيعات · مخزون · ديون
             </p>
             <h1 className="mt-3 max-w-xl text-balance text-3xl font-extrabold leading-tight text-navy-900 sm:text-4xl lg:text-[2.65rem]">
-              تجارتك اليومية في شاشة واحدة، بدل الدفاتر الورقية والحسابات اليدوية.
+              نظام إدارة المحلات والمبيعات والمخزون في موريتانيا، بدل الدفاتر الورقية.
             </h1>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
-              منصة عربية متكاملة لأصحاب المحلات والبقالات والصيدليات ومحلات الملابس والإلكترونيات.
-              كل عملية بيع تخصم من المخزون وتُقيَّد في الصندوق وتضبط ديون الزبائن لحظياً.
+              برنامج عربي متكامل لأصحاب المحلات التجارية والبقالات والصيدليات ومحلات الملابس والإلكترونيات في موريتانيا.
+              كل عملية بيع بالأوقية الموريتانية <span dir="ltr">(MRU)</span> تخصم من المخزون وتُقيَّد في الصندوق وتضبط ديون الزبائن لحظياً.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link to="/register" className="btn-brand whitespace-nowrap !px-6 !py-3 text-base">
@@ -139,9 +143,9 @@ export default function Landing() {
             <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-500">
               <span>باقة مجانية حتى 10 منتجات</span>
               <span aria-hidden="true">·</span>
-              <span>يدعم الأوقية <span dir="ltr">(MRU)</span> وعملات متعددة</span>
+              <span>يدعم الأوقية الموريتانية <span dir="ltr">(MRU)</span></span>
               <span aria-hidden="true">·</span>
-              <span>متجر تجريبي جاهز للاستكشاف بعد الدخول</span>
+              <span>يعمل من الهاتف والحاسوب كنظام كاشير سحابي</span>
             </div>
           </div>
 
@@ -150,16 +154,16 @@ export default function Landing() {
             <div className="card flex h-full flex-col overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-navy-900 px-5 py-3.5 text-white">
                 <Logo light />
-                <span className="text-xs font-semibold text-navy-100">التعريف بالمنصة</span>
+                <span className="text-xs font-semibold text-navy-100">برنامج إدارة المحلات</span>
               </div>
 
               <div className="flex flex-1 flex-col justify-between p-6">
                 <div className="space-y-5">
                   <div>
-                    <h2 className="text-lg font-extrabold text-navy-900">ما هو تجارتي برو؟</h2>
+                    <h2 className="text-lg font-extrabold text-navy-900">ما هو برنامج تجارتي برو لإدارة المحلات؟</h2>
                     <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                      نظام سحابي عربي متكامل صُمّم خصيصاً لأصحاب المحلات التجارية لتنظيم العمل اليومي من أي جهاز،
-                      حيث يربط المبيعات بالمخزون والصندوق وديون الزبائن والموردين في مكان واحد بدقة وسهولة.
+                      نظام سحابي عربي صُمّم خصيصاً لأصحاب المحلات التجارية في موريتانيا لتنظيم المبيعات اليومية من أي جهاز،
+                      حيث يربط نقطة البيع بالمخزون والصندوق وديون الزبائن والموردين بالأوقية <span dir="ltr">(MRU)</span> بدقة وسهولة.
                     </p>
                   </div>
 
@@ -223,9 +227,9 @@ export default function Landing() {
       <section id="features" className="border-t border-slate-200 bg-white py-16">
         <div className="mx-auto max-w-6xl px-4 lg:px-8">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">كل ما يحتاجه المحل التجاري في مكان واحد</h2>
+            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">نظام متكامل لإدارة المبيعات والمخزون والديون في متجرك</h2>
             <p className="mt-2 text-sm text-slate-600 sm:text-base">
-              صُمّم تجارتي برو ليربط أقسام المحل ببعضها تلقائياً دون إدخال مكرر أو جداول معقدة.
+              صُمّم برنامج تجارتي برو ليربط نقطة البيع بالمخزون والصندوق والفواتير تلقائياً دون إدخال مكرر أو جداول معقدة.
             </p>
           </div>
           <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -247,8 +251,8 @@ export default function Landing() {
       <section id="how" className="border-t border-slate-200 py-16">
         <div className="mx-auto max-w-6xl px-4 lg:px-8">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">كيف تبدأ العمل على النظام؟</h2>
-            <p className="mt-2 text-sm text-slate-600 sm:text-base">ثلاث خطوات واضحة من التسجيل وحتى استخراج أول فاتورة وتقرير ربح.</p>
+            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">كيف تبدأ العمل على نظام تجارتي برو؟</h2>
+            <p className="mt-2 text-sm text-slate-600 sm:text-base">ثلاث خطوات واضحة من التسجيل وحتى استخراج أول فاتورة بالأوقية MRU وتقرير صافي الربح.</p>
           </div>
           <div className="mt-8 grid gap-5 md:grid-cols-3">
             {STEPS.map((s) => (
@@ -266,7 +270,7 @@ export default function Landing() {
       <section id="plans" className="border-t border-slate-200 bg-white py-16">
         <div className="mx-auto max-w-6xl px-4 lg:px-8">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">باقات واضحة تناسب حجم نشاطك</h2>
+            <h2 className="text-2xl font-extrabold text-navy-900 sm:text-3xl">باقات برنامج إدارة المحلات بالأوقية الموريتانية (MRU)</h2>
             <p className="mt-2 text-sm text-slate-600 sm:text-base">ابدأ مجاناً، ورقِّ في أي وقت عندما يكبر متجرك وفريق عملك.</p>
           </div>
           <div className="mt-8 grid gap-5 md:grid-cols-3">
@@ -313,7 +317,7 @@ export default function Landing() {
       {/* FAQ */}
       <section className="border-t border-slate-200 py-16">
         <div className="mx-auto max-w-4xl px-4 lg:px-8">
-          <h2 className="text-2xl font-extrabold text-navy-900">أسئلة متكررة</h2>
+          <h2 className="text-2xl font-extrabold text-navy-900">أسئلة شائعة حول نظام إدارة المحلات في موريتانيا</h2>
           <div className="mt-6 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">
             {FAQS.map((item, i) => {
               const isOpen = openFaq === i
@@ -340,7 +344,7 @@ export default function Landing() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 text-sm lg:px-8">
           <div>
             <div className="font-extrabold text-white">تجارتي برو — Tijarti PRO</div>
-            <div className="mt-0.5 text-xs text-navy-100">نظام إدارة المبيعات والمخزون والديون للمحلات التجارية</div>
+            <div className="mt-0.5 text-xs text-navy-100">نظام إدارة المحلات والمبيعات والمخزون والديون في موريتانيا (MRU)</div>
           </div>
           <div className="flex flex-wrap items-center gap-5 text-xs font-semibold">
             <Link to="/register" className="hover:text-white">إنشاء حساب متجر</Link>
